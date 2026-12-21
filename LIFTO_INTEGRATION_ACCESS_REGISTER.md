@@ -1,7 +1,7 @@
 # LIFTO — Integration & Access Register
 
 **Last Updated:** 2026-12-22  
-**Host Inspection:** `backend/.env` is not present; zero Marketplace plugins are currently signed in (`list_plugin_accounts`); no Git repository/remote (`NO_GIT_REPO`) is initialized yet for GitHub Actions CI.
+**Host Inspection:** `backend/.env` is not present; zero Marketplace plugins are currently signed in (`list_plugin_accounts`); GitHub repository `https://github.com/jaibaranwal/lifto` (`PRIVATE`, default branch `main`) is established, baseline pushed (`d9076cd3bd84571f66ba2741f73d3b49027babe8`, `129` files), and GitHub Actions CI is green on commit `57db6e63d23a60063cdf046455ac21f803031b34`.
 
 ---
 
@@ -17,7 +17,7 @@
 | **Local OCR (`pdfjs-dist` + `tesseract.js`)** | Stage A browser OCR + Stage B backend fallback OCR (`LocalBackendOcrProvider`) | **Yes** | **Yes** | **Yes** | **Yes** (Multer upload tested) | **No** |
 | **Web Push (`VAPID` + `web-push` + `sw.js`)** | Full push lifecycle: VAPID delivery (`WebPushProvider`), subscription endpoints, UI opt-in (`HouseholdPage`), and SW `push`/`notificationclick` handlers | **Yes** | **No** | **No** | **No** | **Optional (`VAPID_*` keys)** |
 | **PWA App Shell & Icons** | [manifest.webmanifest](file:///Users/jai/PROJECTS/LIFTO/frontend/public/manifest.webmanifest), `icon-192.png`, `icon-512.png`, [sw.js](file:///Users/jai/PROJECTS/LIFTO/frontend/public/sw.js), production SW registration | **Yes** | **Yes** | N/A | **Build Verified** *(prod preview offline not separately re-run)* | **No** |
-| **GitHub Actions CI/CD** | CI pipeline definition ([.github/workflows/ci.yml](file:///Users/jai/PROJECTS/LIFTO/.github/workflows/ci.yml)) | **Yes (Template)** | **No** *(No `.git` repo / remote)* | **No** | **No** | **Awaiting Git Repo & GitHub Remote** |
+| **GitHub Actions CI/CD** | Version control (`https://github.com/jaibaranwal/lifto`, `main`) & CI pipeline ([.github/workflows/ci.yml](file:///Users/jai/PROJECTS/LIFTO/.github/workflows/ci.yml)) | **Yes** | **Yes** (`main`, OAuth `repo` + `workflow`) | **Yes** | **Yes** (Run `50882615333` passed) | **No** *(Hosting deploys remain separate)* |
 | **Render / Cloudflare Hosting** | Production hosting config ([render.yaml](file:///Users/jai/PROJECTS/LIFTO/render.yaml), Cloudflare Pages SPA `dist/`) | **Yes (Templates)** | **No** | **No** | **No** | **Awaiting Deployment & Env Secrets** |
 | **Sentry Error Tracking** | Production error alerting | **No** | **No** | **No** | **No** | **Optional (Marketplace plugin available)** |
 
