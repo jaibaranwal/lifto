@@ -10,7 +10,8 @@
 | Integration / Infrastructure | Purpose in LIFTO | Implemented | Configured | Connected | Live-Tested | Blocked / Awaiting Authorization |
 |---|---|---|---|---|---|---|
 | **MongoDB Atlas** | Cloud production database (19 collections, partial/unique/text indexes, workspace isolation) | **Yes** | **Yes** (`M0` Free `lifto-dev` in `AP_SOUTH_1`, `lifto_app` `readWrite` on `lifto_dev` & `lifto_staging_verify`, scoped IP) | **Yes** | **Yes** (`verify:integrations` on `lifto_staging_verify`, 19 indexes on `lifto_dev`, `/api/v1/health` + 2-boot restart persistence verified) | **No** |
-| **Cloudflare R2** | Private object storage for original files, previews, thumbnails, 5-min presigned URLs | **Yes** (`S3R2StorageProvider`) | **No** | **No** *(dev local-disk fallback active)* | **No** | **Awaiting Authorization — Step 2 (Active Next, Mandatory for Cloud)** |
+| **Cloudflare R2** | Legacy R2 private bucket option | **Yes** (Adapter compatible) | **No** | **No** | **No** | **Skipped — Payment Authorization Required** *(₹0 policy: rejected billing onboarding)* |
+| **Filebase Free (S3-Compatible)** | ₹0 private cloud storage (5 GB pooled free tier, no credit card, presigned URLs) + strict app hard stops (`4 GB` / `4 GB/mo` / `80k A` / `800k B`) | **Yes** (`FilebaseStorageProvider`, `StorageUsageTracker`) | **No** *(optional until user creates free account)* | **No** (`LocalDiskStorageProvider` default active) | **Automated S3-mock & MongoMemoryServer verified** *(live Filebase awaiting user account)* | **Optional — Awaiting User Account & Keys** |
 | **OpenAI GPT API** | Grounded LIFTO AI Assistant (`LlmProvider`, citation validation, `AIUsageLedger`) | **Yes** (`OpenAiLlmProvider`) | **No** | **No** | **No** *(503 release verified)* | **Awaiting Authorization — Step 3 (Mandatory for AI)** |
 | **Resend / SMTP (Nodemailer)** | Verification email, password reset, household invitations, scheduled reminder email | **Yes** (`NodemailerMailProvider`) | **No** | **No** | **No** *(spy tested)* | **Awaiting Authorization — Step 4 (Mandatory for Email)** |
 | **Azure Document Intelligence** | Optional cloud Prebuilt Invoice OCR (`AzureDocumentIntelligenceProvider`) | **Yes** | **No** | **No** *(local OCR active)* | **No** | **Optional — Awaiting Credentials if Desired** |
@@ -26,7 +27,7 @@
 ## 2. Safeguards Applied in `verify:integrations` ([verifyIntegrations.ts](file:///Users/jai/PROJECTS/LIFTO/backend/src/scripts/verifyIntegrations.ts))
 
 1. **MongoDB Safety:** Connects strictly using `dbName: process.env.MONGODB_VERIFY_DB || 'lifto_staging_verify'` so actual user/production databases are untouched; inserts, queries, and deletes ONLY a temporary document in `_lifto_healthcheck`.
-2. **Cloudflare R2 Safety:** Writes, reads back, and deletes ONLY an isolated object under `_lifto_verify/<runUuid>.txt` (`PutObject` -> `HeadObject` -> Presigned GET -> `DeleteObjects`); never lists or deletes user workspace keys (`workspaces/`).
+2. **Filebase Free S3 Safety:** Writes, checks SHA-256 + `HeadObject`, verifies 60s presigned GET, and deletes ONLY an isolated object under `_lifto_verify/<runUuid>.txt`; never lists or deletes user workspace keys (`workspaces/`). Enforces strict ₹0 app hard stops (`4 GB` storage, `4 GB/mo` download, `80k` Class A, `800k` Class B). **Cloudflare R2 is permanently skipped** under the ₹0 no-card policy.
 3. **OpenAI Budget Safety:** Sends a minimal JSON ping capped at `maxTokens: 24`.
 4. **Email Safety:** Runs `transporter.verify()` TLS authentication check only; sends a test message ONLY when explicitly invoked with `--send-to <authorized-email>`.
 
@@ -35,7 +36,7 @@
 ## 3. One-by-One Authorization Plan
 
 1. **Step 1 (Completed & Live-Tested): MongoDB Atlas** — Connected via `antigravity-plugins-partners/plugin/mongodb-atlas` (`LIFTO` project `6b29830cd30ed19be0ed937c`, M0 Free cluster `lifto-dev` in `AP_SOUTH_1`, least-privilege `lifto_app` user scoped to `lifto_dev` & `lifto_staging_verify`, scoped IP access list). Verified 19 indexes in `lifto_dev`, `verify:integrations` isolated probe in `lifto_staging_verify`, and multi-restart persistence.
-2. **Step 2 (Active Request Next): Cloudflare R2** — Required for private cloud invoice/document storage. Marketplace plugin `antigravity-plugins-partners/plugin/cloudflare` is available; backend also requires scoped R2 credentials in `backend/.env`.
+2. **Step 2 (Completed Policy / Optional Cloud): Storage (`LocalDisk` Default + Filebase Free S3)** — **Cloudflare R2** is marked **Skipped — Payment Authorization Required** (rejected due to payment/overage onboarding). **Filebase Free** (`https://s3.filebase.io`, 5 GB no-card free tier, private buckets, presigned URLs) + strict ₹0 application hard stops (`4 GB`, `4 GB/mo` download, `80k/mo` Class A, `800k/mo` Class B) is implemented with `LocalDiskStorageProvider` as the active ₹0 default fallback. Optional Filebase keys in `backend/.env` require user authorization at `https://filebase.com/signup`.
 3. **Step 3: OpenAI GPT API** — Required for live grounded AI assistant queries (`/assistant`). Requires `OPENAI_API_KEY` from a funded developer API project in `backend/.env`.
 4. **Step 4: Resend / SMTP Email** — Required for live verification, password reset, and household invitation emails. Requires `RESEND_API_KEY` (or SMTP credentials) + `EMAIL_FROM` in `backend/.env`.
 5. **Step 5 (Optional): Azure Document Intelligence / Web Push VAPID / Sentry / Hosting**.
