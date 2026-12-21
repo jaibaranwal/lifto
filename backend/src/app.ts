@@ -1,0 +1,104 @@
+import cookieParser from 'cookie-parser';
+import cors from 'cors';
+import express from 'express';
+import rateLimit from 'express-rate-limit';
+import helmet from 'helmet';
+import { pinoHttp } from 'pino-http';
+import { pingDatabase } from './config/db.js';
+import { env, getIntegrationCapabilities } from './config/env.js';
+import { logger } from './config/logger.js';
+import { errorHandler } from './middleware/errorHandler.js';
+import { createAssetsRouter } from './modules/assets/assets.routes.js';
+import { createAssistantRouter } from './modules/assistant/assistant.routes.js';
+import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createDocumentsRouter } from './modules/documents/documents.routes.js';
+import { createLifecycleRouter } from './modules/lifecycle/lifecycle.routes.js';
+import { createOperationsRouter } from './modules/operations/operations.routes.js';
+import { createPropertiesRouter } from './modules/properties/properties.routes.js';
+import { createWorkspacesRouter } from './modules/workspaces/workspaces.routes.js';
+import { createLlmProvider, type LlmProvider } from './providers/llm/LlmProvider.js';
+import { createMailProvider, type MailProvider } from './providers/mail/MailProvider.js';
+import { createOcrProvider, type ServerOcrProvider } from './providers/ocr/OcrProvider.js';
+import { createStorageProvider, type StorageProvider } from './providers/storage/StorageProvider.js';
+
+export interface AppDependencies {
+  storage?: StorageProvider;
+  mail?: MailProvider;
+  ocr?: ServerOcrProvider;
+  llm?: LlmProvider;
+}
+
+export function createApp(deps: AppDependencies = {}) {
+  const storage = deps.storage ?? createStorageProvider();
+  const mail = deps.mail ?? createMailProvider();
+  const ocr = deps.ocr ?? createOcrProvider();
+  const llm = deps.llm ?? createLlmProvider();
+
+  const app = express();
+  app.set('trust proxy', 1);
+
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    })
+  );
+
+  app.use(
+    cors({
+      origin: env.CLIENT_URL,
+      credentials: true,
+      methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Idempotency-Key', 'If-Match'],
+    })
+  );
+
+  if (env.NODE_ENV !== 'test') {
+    app.use(pinoHttp({ logger }));
+  }
+
+  app.use(cookieParser());
+  app.use(express.json({ limit: '2mb' }));
+
+  const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: env.NODE_ENV === 'test' ? 1000 : 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+  });
+
+  app.get('/api/v1/health', async (_req, res) => {
+    const dbConnected = await pingDatabase();
+    const caps = getIntegrationCapabilities(env);
+    res.status(dbConnected ? 200 : 503).json({
+      status: dbConnected ? 'ok' : 'degraded',
+      service: 'lifto-api',
+      timestamp: new Date().toISOString(),
+      database: {
+        connected: dbConnected,
+        uriConfigured: caps.mongodbConfigured,
+      },
+      integrations: {
+        storageBackend: storage.backend,
+        r2Configured: caps.r2Configured,
+        openaiConfigured: caps.openaiConfigured,
+        openaiModel: llm.model,
+        azureOcrConfigured: caps.azureOcrConfigured,
+        emailConfigured: caps.emailConfigured,
+        webPushConfigured: caps.webPushConfigured,
+      },
+    });
+  });
+
+  app.use('/api/v1/auth', authLimiter);
+  app.use('/api/v1', createAuthRouter(mail));
+  app.use('/api/v1', createWorkspacesRouter(mail));
+  app.use('/api/v1', createPropertiesRouter());
+  app.use('/api/v1', createAssetsRouter(storage));
+  app.use('/api/v1', createDocumentsRouter(storage));
+  app.use('/api/v1', createLifecycleRouter());
+  app.use('/api/v1', createAssistantRouter(ocr, llm));
+  app.use('/api/v1', createOperationsRouter(storage, mail));
+
+  app.use(errorHandler);
+  return app;
+}

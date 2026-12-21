@@ -1,0 +1,47 @@
+# Dependencies
+node_modules/
+
+# Build & TypeScript caches
+dist/
+build/
+.vite/
+*.tsbuildinfo
+coverage/
+.eslintcache
+
+# Environment files (keep .env.example templates)
+.env
+.env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
+backend/.env
+frontend/.env
+
+# OS & Editor temporary files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local databases, uploads, generated OCR/temporary files
+*.sqlite
+*.sqlite3
+*.db
+*.dump
+backend/uploads/
+backend/local-storage/
+*.ocr.tmp
+*.tmp
+
+# Keys, certificates & credential files
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*service-account*.json
+*credentials*.json
