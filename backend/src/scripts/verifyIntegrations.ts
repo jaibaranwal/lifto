@@ -5,6 +5,7 @@ import { env, getIntegrationCapabilities } from '../config/env.js';
 import { OpenAiLlmProvider } from '../providers/llm/LlmProvider.js';
 import { NodemailerMailProvider } from '../providers/mail/MailProvider.js';
 import { createStorageProvider } from '../providers/storage/StorageProvider.js';
+import { sha256Hex } from '../utils/crypto.js';
 
 interface IntegrationCheckRow {
   service: string;
@@ -78,20 +79,31 @@ async function main() {
     }
   }
 
-  // 2. Cloudflare R2 (isolated _lifto_verify/ prefix only; never modifies user document prefixes)
-  if (!caps.r2Configured) {
+  // 2. Cloudflare R2 (Explicitly skipped under strict ₹0 policy)
+  results.push({
+    service: 'Cloudflare R2',
+    implemented: true,
+    configured: false,
+    connected: false,
+    liveTested: false,
+    detail: 'Skipped — Payment Authorization Required (₹0 infrastructure policy)',
+  });
+
+  // 2b. Filebase Free S3 (isolated _lifto_verify/ prefix only; falls back cleanly to LocalDiskStorageProvider)
+  if (!caps.filebaseConfigured) {
     results.push({
-      service: 'Cloudflare R2',
+      service: 'Filebase Free (S3)',
       implemented: true,
       configured: false,
       connected: false,
       liveTested: false,
-      detail: 'Blocked: Set R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET_NAME, R2_ENDPOINT',
+      detail: 'Awaiting optional free credentials (LocalDiskStorageProvider default active at ₹0)',
     });
   } else {
     const storage = createStorageProvider();
     const probeKey = `_lifto_verify/${crypto.randomUUID()}.txt`;
-    const probeBuf = Buffer.from('lifto-r2-isolated-probe');
+    const probeBuf = Buffer.from('lifto-filebase-isolated-probe');
+    const expectedSha = sha256Hex(probeBuf);
     try {
       await storage.putObject({ key: probeKey, body: probeBuf, contentType: 'text/plain' });
       const head = await storage.headObject(probeKey);
@@ -104,30 +116,32 @@ async function main() {
         filename: 'probe.txt',
         disposition: 'inline',
         expiresSeconds: 60,
+        sizeBytes: probeBuf.length,
       });
       const fetched = await fetch(signed.url);
-      const text = await fetched.text();
-      await storage.deleteObjects([probeKey]);
-      const ok = head.exists && fetched.ok && text === 'lifto-r2-isolated-probe';
+      const fetchedBuf = Buffer.from(await fetched.arrayBuffer());
+      const fetchedSha = sha256Hex(fetchedBuf);
+      await storage.deleteObjects([probeKey], { releasedBytes: probeBuf.length });
+      const ok = head.exists && fetched.ok && fetchedSha === expectedSha;
       results.push({
-        service: 'Cloudflare R2',
+        service: 'Filebase Free (S3)',
         implemented: true,
         configured: true,
         connected: ok,
         liveTested: ok,
         detail: ok
-          ? `PutObject, HeadObject, Presigned GET, DeleteObjects passed on isolated key ${probeKey}`
+          ? `PutObject, HeadObject, Presigned GET, SHA-256 verify, DeleteObjects passed on isolated key ${probeKey}`
           : `HTTP ${fetched.status}`,
       });
     } catch (err) {
       await storage.deleteObjects([probeKey]).catch(() => undefined);
       results.push({
-        service: 'Cloudflare R2',
+        service: 'Filebase Free (S3)',
         implemented: true,
         configured: true,
         connected: false,
         liveTested: false,
-        detail: err instanceof Error ? err.message : 'R2 check failed',
+        detail: err instanceof Error ? err.message : 'Filebase check failed',
       });
     }
   }

@@ -169,7 +169,7 @@ export const AIUsageLedgerModel = mongoose.model<IAIUsageLedger>(
 );
 
 export interface IOutboxJob extends MongoDoc {
-  jobType: 'r2-orphan-delete' | 'email-send' | 'health-recompute';
+  jobType: 'r2-orphan-delete' | 'storage-orphan-delete' | 'email-send' | 'health-recompute';
   payload: Record<string, unknown>;
   status: 'pending' | 'processing' | 'done' | 'dead';
   runAfter: Date;
@@ -183,7 +183,7 @@ const OutboxJobSchema = new Schema<IOutboxJob>(
   {
     jobType: {
       type: String,
-      enum: ['r2-orphan-delete', 'email-send', 'health-recompute'],
+      enum: ['r2-orphan-delete', 'storage-orphan-delete', 'email-send', 'health-recompute'],
       required: true,
     },
     payload: { type: Schema.Types.Mixed, required: true },
@@ -198,3 +198,39 @@ const OutboxJobSchema = new Schema<IOutboxJob>(
 OutboxJobSchema.index({ status: 1, runAfter: 1 });
 
 export const OutboxJobModel = mongoose.model<IOutboxJob>('OutboxJob', OutboxJobSchema);
+
+export interface IStorageUsage extends MongoDoc {
+  provider: 'filebase' | 'local-disk' | 'r2' | 's3';
+  periodKey: string;
+  storedBytes: number;
+  downloadBytes: number;
+  classAOps: number;
+  classBOps: number;
+  rejectedCount: number;
+  lastRejectedReason?: string | null;
+  lastRejectedAt?: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const StorageUsageSchema = new Schema<IStorageUsage>(
+  {
+    provider: { type: String, enum: ['filebase', 'local-disk', 'r2', 's3'], required: true },
+    periodKey: { type: String, required: true },
+    storedBytes: { type: Number, default: 0, min: 0 },
+    downloadBytes: { type: Number, default: 0, min: 0 },
+    classAOps: { type: Number, default: 0, min: 0 },
+    classBOps: { type: Number, default: 0, min: 0 },
+    rejectedCount: { type: Number, default: 0, min: 0 },
+    lastRejectedReason: { type: String, default: null },
+    lastRejectedAt: { type: Date, default: null },
+  },
+  { timestamps: true, collection: 'storageusages' }
+);
+
+StorageUsageSchema.index({ provider: 1, periodKey: 1 }, { unique: true });
+
+export const StorageUsageModel = mongoose.model<IStorageUsage>(
+  'StorageUsage',
+  StorageUsageSchema
+);

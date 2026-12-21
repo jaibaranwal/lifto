@@ -667,11 +667,18 @@ export function SettingsPage() {
                 {mode === 'cloud' && isAuthenticated
                   ? `Connected to Express API · Database: ${
                       backendHealth.databaseConnected ? 'Connected' : 'Checking'
-                    } · Storage: ${backendHealth.storageBackend ?? 'local-disk'} (R2: ${
-                      backendHealth.r2Configured ? 'Yes' : 'Unconfigured'
-                    }) · GPT API: ${backendHealth.openaiConfigured ? 'Configured' : 'Unconfigured'}.`
+                    } · Storage: ${backendHealth.storageBackend ?? 'local-disk'} (Filebase: ${
+                      backendHealth.filebaseConfigured ? 'Active' : 'Local Fallback'
+                    } · R2: Skipped [₹0 policy]) · GPT API: ${
+                      backendHealth.openaiConfigured ? 'Configured' : 'Unconfigured'
+                    }.`
                   : 'Currently operating privately in IndexedDB. Sign in via Account (/auth) to enable MongoDB cloud sync, household collaboration, and GPT Assistant.'}
               </p>
+              {backendHealth.storageUsage && backendHealth.storageUsage.warnings.length > 0 && (
+                <p className="mt-2 rounded-control border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+                  {backendHealth.storageUsage.warnings.join(' ')}
+                </p>
+              )}
               {migrationStatus && (
                 <p className="mt-2 rounded-control border border-slate-200 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
                   {migrationStatus}

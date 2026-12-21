@@ -69,6 +69,9 @@ export function createApp(deps: AppDependencies = {}) {
   app.get('/api/v1/health', async (_req, res) => {
     const dbConnected = await pingDatabase();
     const caps = getIntegrationCapabilities(env);
+    const storageUsage = storage.getUsageSnapshot
+      ? await storage.getUsageSnapshot().catch(() => null)
+      : null;
     res.status(dbConnected ? 200 : 503).json({
       status: dbConnected ? 'ok' : 'degraded',
       service: 'lifto-api',
@@ -79,7 +82,10 @@ export function createApp(deps: AppDependencies = {}) {
       },
       integrations: {
         storageBackend: storage.backend,
+        filebaseConfigured: caps.filebaseConfigured,
         r2Configured: caps.r2Configured,
+        r2Status: caps.r2Status,
+        storageUsage,
         openaiConfigured: caps.openaiConfigured,
         openaiModel: llm.model,
         azureOcrConfigured: caps.azureOcrConfigured,

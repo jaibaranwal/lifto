@@ -10,8 +10,23 @@ import {
 export interface BackendHealthStatus {
   reachable: boolean;
   databaseConnected: boolean;
-  storageBackend?: 'r2' | 'local-disk';
+  storageBackend?: 'filebase' | 'r2' | 's3' | 'local-disk';
+  filebaseConfigured?: boolean;
   r2Configured?: boolean;
+  r2Status?: string;
+  storageUsage?: {
+    storedBytes: number;
+    monthlyDownloadBytes: number;
+    monthlyClassAOps: number;
+    monthlyClassBOps: number;
+    warnings: string[];
+    limits: {
+      maxStoredBytes: number;
+      maxMonthlyDownloadBytes: number;
+      maxMonthlyClassAOps: number;
+      maxMonthlyClassBOps: number;
+    };
+  } | null;
   openaiConfigured?: boolean;
   openaiModel?: string;
   azureOcrConfigured?: boolean;
@@ -61,8 +76,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await apiClient.get<{
         database: { connected: boolean };
         integrations: {
-          storageBackend: 'r2' | 'local-disk';
+          storageBackend: 'filebase' | 'r2' | 's3' | 'local-disk';
+          filebaseConfigured?: boolean;
           r2Configured: boolean;
+          r2Status?: string;
+          storageUsage?: BackendHealthStatus['storageUsage'];
           openaiConfigured: boolean;
           openaiModel: string;
           azureOcrConfigured: boolean;

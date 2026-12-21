@@ -1,6 +1,6 @@
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { env } from '../config/env.js';
-import { ensureAllIndexes } from '../models/index.js';
+import { ALL_MODELS, ensureAllIndexes } from '../models/index.js';
 
 async function run() {
   if (!env.MONGODB_URI) {
@@ -10,7 +10,7 @@ async function run() {
   const targetDb = useVerifyDb ? env.MONGODB_VERIFY_DB : env.MONGODB_DB_NAME;
   await connectDatabase(env.MONGODB_URI, { dbName: targetDb });
   await ensureAllIndexes();
-  console.log(`Successfully created/verified all LIFTO MongoDB indexes across 19 collections in database "${targetDb}".`);
+  console.log(`Successfully created/verified all LIFTO MongoDB indexes across ${ALL_MODELS.length} collections in database "${targetDb}".`);
   await disconnectDatabase();
 }
 

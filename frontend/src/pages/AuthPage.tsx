@@ -172,8 +172,9 @@ export function AuthPage() {
               </div>
               {backendHealth.reachable && (
                 <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Storage: {backendHealth.storageBackend} (R2:{' '}
-                  {backendHealth.r2Configured ? 'Connected' : 'Unconfigured'}) · OpenAI:{' '}
+                  Storage: {backendHealth.storageBackend} (Filebase:{' '}
+                  {backendHealth.filebaseConfigured ? 'Configured' : 'Local Fallback'} · R2: Skipped
+                  [₹0 policy]) · OpenAI:{' '}
                   {backendHealth.openaiConfigured ? backendHealth.openaiModel : 'Unconfigured'} ·
                   Email: {backendHealth.emailConfigured ? 'Configured' : 'Unconfigured'}
                 </div>

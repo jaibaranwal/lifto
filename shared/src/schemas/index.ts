@@ -260,7 +260,7 @@ export const documentRecordSchema = z.object({
   mimeType: z.enum(ALLOWED_DOCUMENT_MIME_TYPES),
   sizeBytes: z.number().int().min(1).max(MAX_DOCUMENT_BYTES),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  storageBackend: z.enum(['indexeddb', 'r2', 's3', 'local-disk']).default('indexeddb'),
+  storageBackend: z.enum(['indexeddb', 'filebase', 'r2', 's3', 'local-disk']).default('indexeddb'),
   hasPreview: z.boolean().default(false),
   hasThumbnail: z.boolean().default(false),
   ingestedAt: z.string(),

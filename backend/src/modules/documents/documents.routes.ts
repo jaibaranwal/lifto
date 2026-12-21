@@ -15,7 +15,11 @@ import {
   PurchaseModel,
   ServiceLogModel,
 } from '../../models/index.js';
-import { createStorageProvider, type StorageProvider } from '../../providers/storage/StorageProvider.js';
+import {
+  createStorageProvider,
+  LocalDiskStorageProvider,
+  type StorageProvider,
+} from '../../providers/storage/StorageProvider.js';
 import { hmacVerify, sha256Hex } from '../../utils/crypto.js';
 import {
   ApiError,
@@ -23,6 +27,7 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
+  ServiceUnavailableError,
   UnauthorizedError,
   UnprocessableError,
 } from '../../utils/errors.js';
@@ -47,6 +52,21 @@ export function createDocumentsRouter(
   storage: StorageProvider = createStorageProvider()
 ): Router {
   const router = Router();
+  const localDiskFallback =
+    storage.backend === 'local-disk' ? storage : new LocalDiskStorageProvider(env.LOCAL_STORAGE_DIR);
+
+  function resolveDocumentStorage(docBackend: string): StorageProvider {
+    if (docBackend === storage.backend) {
+      return storage;
+    }
+    if (docBackend === 'local-disk') {
+      return localDiskFallback;
+    }
+    throw new ServiceUnavailableError(
+      `Document is safely stored in "${docBackend}" storage which is currently unconfigured or paused. Original files remain preserved.`,
+      'STORAGE_BACKEND_UNAVAILABLE'
+    );
+  }
 
   router.get(
     '/workspaces/:wid/documents',
@@ -276,7 +296,7 @@ export function createDocumentsRouter(
         // Compensate on failure: clean up storage keys + mark or delete pending DB row
         await storage.deleteObjects(uploadedKeys).catch(async () => {
           await OutboxJobModel.create({
-            jobType: 'r2-orphan-delete',
+            jobType: 'storage-orphan-delete',
             payload: { keys: uploadedKeys, workspaceId, documentClientId: clientId },
             status: 'pending',
           }).catch(() => undefined);
@@ -326,7 +346,8 @@ export function createDocumentsRouter(
             ? 'image/jpeg'
             : doc.mimeType;
 
-      const signed = await storage.getDownloadUrl({
+      const targetStorage = resolveDocumentStorage(doc.storageBackend);
+      const signed = await targetStorage.getDownloadUrl({
         workspaceId,
         documentId: doc.clientId,
         variant,
@@ -335,6 +356,7 @@ export function createDocumentsRouter(
         filename: doc.originalFilename,
         disposition,
         expiresSeconds: 300,
+        sizeBytes: variant === 'original' ? doc.sizeBytes : undefined,
       });
 
       res.json(signed);
@@ -381,7 +403,8 @@ export function createDocumentsRouter(
             ? 'image/jpeg'
             : doc.mimeType;
 
-      const buffer = await storage.getObjectBuffer(key);
+      const targetStorage = resolveDocumentStorage(doc.storageBackend);
+      const buffer = await targetStorage.getObjectBuffer(key);
       const safeName = doc.originalFilename.replace(/["\\\r\n;]/g, '_');
       res.removeHeader('X-Frame-Options');
       res.setHeader(
@@ -418,7 +441,8 @@ export function createDocumentsRouter(
       let computedSha: string | undefined;
 
       try {
-        const bytes = await storage.getObjectBuffer(doc.storageKey);
+        const targetStorage = resolveDocumentStorage(doc.storageBackend);
+        const bytes = await targetStorage.getObjectBuffer(doc.storageKey);
         computedSha = sha256Hex(bytes);
         if (computedSha !== doc.sha256) {
           status = 'mismatch';
@@ -609,9 +633,11 @@ export function createDocumentsRouter(
       doc.deletedAt = ts;
       await doc.save();
 
-      await storage
+      const targetStorage = resolveDocumentStorage(doc.storageBackend);
+      await targetStorage
         .deleteObjects(
-          [doc.storageKey, doc.previewKey ?? '', doc.thumbnailKey ?? ''].filter(Boolean)
+          [doc.storageKey, doc.previewKey ?? '', doc.thumbnailKey ?? ''].filter(Boolean),
+          { releasedBytes: doc.sizeBytes }
         )
         .catch(() => undefined);
 

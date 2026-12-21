@@ -12,6 +12,22 @@ const envSchema = z.object({
   CLIENT_URL: z.string().url().default('http://localhost:5173'),
   API_URL: z.string().url().default('http://localhost:4000'),
 
+  STORAGE_PROVIDER: z.enum(['auto', 'filebase', 'local-disk']).default('auto'),
+  FILEBASE_ACCESS_KEY: z.string().optional().default(''),
+  FILEBASE_SECRET_KEY: z.string().optional().default(''),
+  FILEBASE_BUCKET: z.string().optional().default(''),
+  FILEBASE_ENDPOINT: z.string().default('https://s3.filebase.io'),
+  FILEBASE_REGION: z.string().default('auto'),
+  FILEBASE_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
+  STORAGE_MAX_BYTES: z.coerce.number().int().min(1024).default(4 * 1024 * 1024 * 1024),
+  STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .default(4 * 1024 * 1024 * 1024),
+  STORAGE_MAX_MONTHLY_CLASS_A_OPS: z.coerce.number().int().min(1).default(80000),
+  STORAGE_MAX_MONTHLY_CLASS_B_OPS: z.coerce.number().int().min(1).default(800000),
+
   R2_ACCOUNT_ID: z.string().optional().default(''),
   R2_ACCESS_KEY_ID: z.string().optional().default(''),
   R2_SECRET_ACCESS_KEY: z.string().optional().default(''),
@@ -49,6 +65,17 @@ export interface AppEnv {
   JWT_REFRESH_SECRET: string;
   CLIENT_URL: string;
   API_URL: string;
+  STORAGE_PROVIDER: 'auto' | 'filebase' | 'local-disk';
+  FILEBASE_ACCESS_KEY: string;
+  FILEBASE_SECRET_KEY: string;
+  FILEBASE_BUCKET: string;
+  FILEBASE_ENDPOINT: string;
+  FILEBASE_REGION: string;
+  FILEBASE_FORCE_PATH_STYLE: boolean;
+  STORAGE_MAX_BYTES: number;
+  STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES: number;
+  STORAGE_MAX_MONTHLY_CLASS_A_OPS: number;
+  STORAGE_MAX_MONTHLY_CLASS_B_OPS: number;
   R2_ACCOUNT_ID: string;
   R2_ACCESS_KEY_ID: string;
   R2_SECRET_ACCESS_KEY: string;
@@ -102,11 +129,13 @@ export const env = loadEnv();
 export function getIntegrationCapabilities(config: AppEnv = env) {
   return {
     mongodbConfigured: Boolean(config.MONGODB_URI && !config.MONGODB_URI.includes('<username>')),
-    r2Configured: Boolean(
-      config.R2_ACCESS_KEY_ID &&
-        config.R2_SECRET_ACCESS_KEY &&
-        config.R2_BUCKET_NAME &&
-        (config.R2_ENDPOINT || config.R2_ACCOUNT_ID)
+    r2Configured: false,
+    r2Status: 'Skipped — Payment Authorization Required' as const,
+    filebaseConfigured: Boolean(
+      config.FILEBASE_ACCESS_KEY &&
+        config.FILEBASE_SECRET_KEY &&
+        config.FILEBASE_BUCKET &&
+        config.FILEBASE_ENDPOINT
     ),
     openaiConfigured: Boolean(config.OPENAI_API_KEY),
     azureOcrConfigured: Boolean(

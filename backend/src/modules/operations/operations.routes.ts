@@ -15,7 +15,7 @@ import {
   purchaseLineItemSchema,
   uuidSchema,
 } from '@lifto/shared';
-import { env } from '../../config/env.js';
+import { env, getIntegrationCapabilities } from '../../config/env.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
 import { requireWorkspaceRole } from '../../middleware/workspaceAuth.js';
@@ -48,6 +48,31 @@ export function createOperationsRouter(
   pushProvider: WebPushProvider = createWebPushProvider()
 ): Router {
   const router = Router();
+
+  // ---- Storage Usage & ₹0 Hard-Stop Status ----
+  router.get(
+    '/storage/usage',
+    requireAuth,
+    asyncHandler(async (_req, res) => {
+      const caps = getIntegrationCapabilities(env);
+      const snapshot = storage.getUsageSnapshot ? await storage.getUsageSnapshot() : null;
+      res.json({
+        data: {
+          storageBackend: storage.backend,
+          filebaseConfigured: caps.filebaseConfigured,
+          r2Configured: caps.r2Configured,
+          r2Status: caps.r2Status,
+          usage: snapshot,
+          limits: {
+            maxStoredBytes: env.STORAGE_MAX_BYTES,
+            maxMonthlyDownloadBytes: env.STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES,
+            maxMonthlyClassAOps: env.STORAGE_MAX_MONTHLY_CLASS_A_OPS,
+            maxMonthlyClassBOps: env.STORAGE_MAX_MONTHLY_CLASS_B_OPS,
+          },
+        },
+      });
+    })
+  );
 
   // ---- Global Search ----
   router.get(
@@ -565,7 +590,7 @@ export function createOperationsRouter(
       }
 
       const orphanJobs = await OutboxJobModel.find({
-        jobType: 'r2-orphan-delete',
+        jobType: { $in: ['storage-orphan-delete', 'r2-orphan-delete'] },
         status: 'pending',
       }).limit(25);
       for (const job of orphanJobs) {

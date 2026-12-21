@@ -23,6 +23,7 @@ import {
   OutboxJobModel,
   QRPassportModel,
   ReminderLogModel,
+  StorageUsageModel,
 } from './Operations.js';
 
 export * from './User.js';
@@ -53,6 +54,7 @@ export const ALL_MODELS = [
   QRPassportModel,
   AIUsageLedgerModel,
   OutboxJobModel,
+  StorageUsageModel,
 ] as const;
 
 export async function ensureAllIndexes(): Promise<void> {

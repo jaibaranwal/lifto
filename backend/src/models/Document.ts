@@ -13,7 +13,7 @@ export interface IDocument extends MongoDoc {
   mimeType: (typeof ALLOWED_DOCUMENT_MIME_TYPES)[number];
   sizeBytes: number;
   sha256: string;
-  storageBackend: 'r2' | 'local-disk';
+  storageBackend: 'filebase' | 'r2' | 's3' | 'local-disk';
   storageKey: string;
   previewKey?: string | null;
   previewMimeType?: 'image/jpeg' | 'image/png' | 'image/webp' | null;
@@ -68,7 +68,7 @@ const DocumentSchema = new Schema<IDocument>(
     mimeType: { type: String, enum: ALLOWED_DOCUMENT_MIME_TYPES, required: true },
     sizeBytes: { type: Number, required: true, min: 1, max: MAX_DOCUMENT_BYTES },
     sha256: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
-    storageBackend: { type: String, enum: ['r2', 'local-disk'], required: true },
+    storageBackend: { type: String, enum: ['filebase', 'r2', 's3', 'local-disk'], required: true },
     storageKey: { type: String, required: true },
     previewKey: { type: String, default: null },
     previewMimeType: { type: String, enum: ['image/jpeg', 'image/png', 'image/webp', null], default: null },
