@@ -56,5 +56,8 @@ export const ALL_MODELS = [
 ] as const;
 
 export async function ensureAllIndexes(): Promise<void> {
-  await Promise.all(ALL_MODELS.map((m) => m.createIndexes()));
+  // Run sequentially to avoid bursting 19 concurrent index commands on M0 free clusters.
+  for (const model of ALL_MODELS) {
+    await model.createIndexes();
+  }
 }
