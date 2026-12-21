@@ -118,9 +118,24 @@ describe('Strict ₹0 Filebase Storage & Hard-Stop Safety', () => {
     expect(caps.r2Status).toBe('Skipped — Payment Authorization Required');
     expect(caps.filebaseConfigured).toBe(false);
 
-    const active = createStorageProvider();
+    const active = createStorageProvider(testEnv);
     expect(active.backend).toBe('local-disk');
     expect(active).toBeInstanceOf(LocalDiskStorageProvider);
+
+    const filebaseEnv = loadEnv({
+      NODE_ENV: 'test',
+      STORAGE_PROVIDER: 'auto',
+      FILEBASE_ACCESS_KEY: 'fb-test-key',
+      FILEBASE_SECRET_KEY: 'fb-test-secret',
+      FILEBASE_BUCKET: 'lifto-free',
+    });
+    expect(createStorageProvider(filebaseEnv).backend).toBe('filebase');
+
+    const localOverrideEnv = loadEnv({
+      ...filebaseEnv,
+      STORAGE_PROVIDER: 'local-disk',
+    });
+    expect(createStorageProvider(localOverrideEnv)).toBeInstanceOf(LocalDiskStorageProvider);
 
     const defaults = getDefaultStorageLimits();
     expect(defaults.maxStoredBytes).toBe(4 * 1024 * 1024 * 1024);

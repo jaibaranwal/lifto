@@ -8,7 +8,7 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { env, getIntegrationCapabilities } from '../../config/env.js';
+import { env, getIntegrationCapabilities, type AppEnv } from '../../config/env.js';
 import { hmacSign, sha256Hex } from '../../utils/crypto.js';
 import {
   StorageLimitError,
@@ -256,17 +256,23 @@ export class LocalDiskStorageProvider implements StorageProvider {
   }
 }
 
-export function createStorageProvider(): StorageProvider {
-  const caps = getIntegrationCapabilities(env);
-  if (env.STORAGE_PROVIDER !== 'local-disk' && caps.filebaseConfigured) {
+export function createStorageProvider(config: AppEnv = env): StorageProvider {
+  const caps = getIntegrationCapabilities(config);
+  if (config.STORAGE_PROVIDER !== 'local-disk' && caps.filebaseConfigured) {
     return new FilebaseStorageProvider({
-      endpoint: env.FILEBASE_ENDPOINT,
-      region: env.FILEBASE_REGION,
-      accessKeyId: env.FILEBASE_ACCESS_KEY,
-      secretAccessKey: env.FILEBASE_SECRET_KEY,
-      bucket: env.FILEBASE_BUCKET,
-      forcePathStyle: env.FILEBASE_FORCE_PATH_STYLE,
+      endpoint: config.FILEBASE_ENDPOINT,
+      region: config.FILEBASE_REGION,
+      accessKeyId: config.FILEBASE_ACCESS_KEY,
+      secretAccessKey: config.FILEBASE_SECRET_KEY,
+      bucket: config.FILEBASE_BUCKET,
+      forcePathStyle: config.FILEBASE_FORCE_PATH_STYLE,
+      limits: {
+        maxStoredBytes: config.STORAGE_MAX_BYTES,
+        maxMonthlyDownloadBytes: config.STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES,
+        maxMonthlyClassAOps: config.STORAGE_MAX_MONTHLY_CLASS_A_OPS,
+        maxMonthlyClassBOps: config.STORAGE_MAX_MONTHLY_CLASS_B_OPS,
+      },
     });
   }
-  return new LocalDiskStorageProvider(env.LOCAL_STORAGE_DIR);
+  return new LocalDiskStorageProvider(config.LOCAL_STORAGE_DIR);
 }

@@ -18,7 +18,12 @@ const envSchema = z.object({
   FILEBASE_BUCKET: z.string().optional().default(''),
   FILEBASE_ENDPOINT: z.string().default('https://s3.filebase.io'),
   FILEBASE_REGION: z.string().default('auto'),
-  FILEBASE_FORCE_PATH_STYLE: z.coerce.boolean().default(false),
+  FILEBASE_FORCE_PATH_STYLE: z
+    .preprocess(
+      (v) => (typeof v === 'string' ? v.trim().toLowerCase() === 'true' : v === true),
+      z.boolean()
+    )
+    .default(false),
   STORAGE_MAX_BYTES: z.coerce.number().int().min(1024).default(4 * 1024 * 1024 * 1024),
   STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES: z.coerce
     .number()
