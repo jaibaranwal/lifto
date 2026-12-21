@@ -12,7 +12,7 @@ async function main() {
     process.exit(1);
   }
 
-  await connectDatabase(env.MONGODB_URI);
+  await connectDatabase(env.MONGODB_URI, { dbName: env.MONGODB_DB_NAME });
   await ensureAllIndexes();
   logger.info('Verified MongoDB collection indexes');
 

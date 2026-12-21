@@ -1,17 +1,28 @@
 import mongoose from 'mongoose';
 import { logger } from './logger.js';
 
-export async function connectDatabase(uri: string, maxRetries = 3): Promise<void> {
+export interface ConnectDatabaseOptions {
+  dbName?: string;
+  maxRetries?: number;
+}
+
+export async function connectDatabase(
+  uri: string,
+  options: ConnectDatabaseOptions | number = 3
+): Promise<void> {
   if (!uri) {
     throw new Error('MONGODB_URI is not set');
   }
+  const resolved = typeof options === 'number' ? { maxRetries: options } : options;
+  const maxRetries = resolved.maxRetries ?? 3;
   let attempt = 0;
   while (true) {
     try {
       await mongoose.connect(uri, {
+        ...(resolved.dbName ? { dbName: resolved.dbName } : {}),
         serverSelectionTimeoutMS: 8000,
       });
-      logger.info('Connected to MongoDB');
+      logger.info({ dbName: resolved.dbName ?? mongoose.connection.name }, 'Connected to MongoDB');
       return;
     } catch (err) {
       attempt += 1;

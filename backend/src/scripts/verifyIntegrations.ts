@@ -15,7 +15,7 @@ interface IntegrationCheckRow {
   detail: string;
 }
 
-const STAGING_DB_NAME = process.env.MONGODB_VERIFY_DB || 'lifto_staging_verify';
+const STAGING_DB_NAME = env.MONGODB_VERIFY_DB || 'lifto_staging_verify';
 
 function getArg(flag: string): string | undefined {
   const idx = process.argv.indexOf(flag);

@@ -5,6 +5,8 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   MONGODB_URI: z.string().optional().default(''),
+  MONGODB_DB_NAME: z.string().min(1).default('lifto_dev'),
+  MONGODB_VERIFY_DB: z.string().min(1).default('lifto_staging_verify'),
   JWT_ACCESS_SECRET: z.string().min(16).optional(),
   JWT_REFRESH_SECRET: z.string().min(16).optional(),
   CLIENT_URL: z.string().url().default('http://localhost:5173'),
@@ -41,6 +43,8 @@ export interface AppEnv {
   NODE_ENV: 'development' | 'test' | 'production';
   PORT: number;
   MONGODB_URI: string;
+  MONGODB_DB_NAME: string;
+  MONGODB_VERIFY_DB: string;
   JWT_ACCESS_SECRET: string;
   JWT_REFRESH_SECRET: string;
   CLIENT_URL: string;

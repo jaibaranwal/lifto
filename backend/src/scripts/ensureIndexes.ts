@@ -6,9 +6,11 @@ async function run() {
   if (!env.MONGODB_URI) {
     throw new Error('MONGODB_URI must be set before provisioning indexes');
   }
-  await connectDatabase(env.MONGODB_URI);
+  const useVerifyDb = process.argv.includes('--verify-db');
+  const targetDb = useVerifyDb ? env.MONGODB_VERIFY_DB : env.MONGODB_DB_NAME;
+  await connectDatabase(env.MONGODB_URI, { dbName: targetDb });
   await ensureAllIndexes();
-  console.log('Successfully created/verified all LIFTO MongoDB indexes across 19 collections.');
+  console.log(`Successfully created/verified all LIFTO MongoDB indexes across 19 collections in database "${targetDb}".`);
   await disconnectDatabase();
 }
 
