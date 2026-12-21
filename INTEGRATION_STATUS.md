@@ -4,7 +4,7 @@
 
 | Component | Implemented | Configured | Connected | Live-Tested | Notes & Evidence |
 |---|---|---|---|---|---|
-| **MongoDB Atlas** | Yes | No | No *(local `mongod` engine tested)* | No *(Atlas untested)* | Mongoose + all 19 models/indexes verified against `MongoMemoryServer`. Atlas live persistence awaiting `MONGODB_URI` in `backend/.env`. |
+| **MongoDB Atlas** | Yes | Yes (`M0` Free `lifto-dev`, `AP_SOUTH_1`) | Yes | **Yes** | 19 indexes provisioned in `lifto_dev`; `verify:integrations` passed inside `lifto_staging_verify`; `/api/v1/health` (`lifto_dev`) and two-boot restart persistence (`lifto_staging_verify`) verified. |
 | **Cloudflare R2** | Yes (`S3R2StorageProvider`) | No | No | No | `@aws-sdk/client-s3` + presigner implemented. Dev `LocalDiskStorageProvider` tested via Multer/Supertest & browser. Awaiting R2 credentials. |
 | **OpenAI GPT API** | Yes (`OpenAiLlmProvider`) | No | No | No | Grounded retrieval, citation verification, atomic `AIUsageLedger`, and `503` release tested. Awaiting funded `OPENAI_API_KEY`. |
 | **Resend / SMTP Email** | Yes (`NodemailerMailProvider`) | No | No | No | Verification/reset/invite flows tested via `TestMailSpy`. Live email delivery awaiting `RESEND_API_KEY` or SMTP credentials. |
@@ -22,4 +22,4 @@
 - **Secret-Management Policy:** `.env`, `.env.*` (except `.env.example` placeholder templates), `backend/.env`, `frontend/.env`, private keys, local databases, and uploaded documents are excluded by `.gitignore`. Zero real secrets exist in Git history or working tree.
 - **Regular Workflow:** Inspect `git status` & branch -> make minimal scoped changes -> run typecheck/lint/tests/build -> inspect diff -> commit logically -> push to `main` (never `git push --force`) -> report SHA & verification.
 
-> **Production Readiness Notice:** LIFTO is **NOT yet production-deployed or live-connected** because mandatory external cloud credentials (`MongoDB Atlas`, `Cloudflare R2`, `OpenAI GPT API`, and `Resend/SMTP Email`) remain **Awaiting Authorization / Credentials**. Local-First Stage A and local MongoDB integration tests are operational and verified.
+> **Production Readiness Notice:** LIFTO is **NOT yet production-deployed or fully live-connected** because remaining external cloud services (**Cloudflare R2**, **OpenAI GPT API**, and **Resend/SMTP Email**) remain **Awaiting Authorization / Credentials**. **MongoDB Atlas** (`M0` Free `lifto-dev`), **GitHub CI**, and Local-First Stage A are live-verified.

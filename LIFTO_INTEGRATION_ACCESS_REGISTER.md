@@ -1,7 +1,7 @@
 # LIFTO — Integration & Access Register
 
 **Last Updated:** 2026-12-22  
-**Host Inspection:** `backend/.env` is not present; zero Marketplace plugins are currently signed in (`list_plugin_accounts`); GitHub repository `https://github.com/jaibaranwal/lifto` (`PRIVATE`, default branch `main`) is established, baseline pushed (`d9076cd3bd84571f66ba2741f73d3b49027babe8`, `129` files), and GitHub Actions CI is green on commit `57db6e63d23a60063cdf046455ac21f803031b34`.
+**Host Inspection:** Local gitignored `backend/.env` (`0600`) configured with generated local JWT/internal secrets + Atlas `MONGODB_URI` (`MONGODB_DB_NAME=lifto_dev`, `MONGODB_VERIFY_DB=lifto_staging_verify`); **MongoDB Atlas (Managed MCP)** plugin is connected and M0 Free cluster `lifto-dev` (`AWS` `AP_SOUTH_1`) is live-verified; GitHub repository `https://github.com/jaibaranwal/lifto` (`PRIVATE`, default branch `main`) and CI are active.
 
 ---
 
@@ -9,8 +9,8 @@
 
 | Integration / Infrastructure | Purpose in LIFTO | Implemented | Configured | Connected | Live-Tested | Blocked / Awaiting Authorization |
 |---|---|---|---|---|---|---|
-| **MongoDB Atlas** | Cloud production database (19 collections, partial/unique/text indexes, workspace isolation) | **Yes** | **No** | **No** *(local test `mongod` verified)* | **No** *(Atlas untested)* | **Awaiting Authorization — Step 1 (Mandatory)** |
-| **Cloudflare R2** | Private object storage for original files, previews, thumbnails, 5-min presigned URLs | **Yes** (`S3R2StorageProvider`) | **No** | **No** *(dev local-disk fallback active)* | **No** | **Awaiting Authorization — Step 2 (Mandatory for Cloud)** |
+| **MongoDB Atlas** | Cloud production database (19 collections, partial/unique/text indexes, workspace isolation) | **Yes** | **Yes** (`M0` Free `lifto-dev` in `AP_SOUTH_1`, `lifto_app` `readWrite` on `lifto_dev` & `lifto_staging_verify`, scoped IP) | **Yes** | **Yes** (`verify:integrations` on `lifto_staging_verify`, 19 indexes on `lifto_dev`, `/api/v1/health` + 2-boot restart persistence verified) | **No** |
+| **Cloudflare R2** | Private object storage for original files, previews, thumbnails, 5-min presigned URLs | **Yes** (`S3R2StorageProvider`) | **No** | **No** *(dev local-disk fallback active)* | **No** | **Awaiting Authorization — Step 2 (Active Next, Mandatory for Cloud)** |
 | **OpenAI GPT API** | Grounded LIFTO AI Assistant (`LlmProvider`, citation validation, `AIUsageLedger`) | **Yes** (`OpenAiLlmProvider`) | **No** | **No** | **No** *(503 release verified)* | **Awaiting Authorization — Step 3 (Mandatory for AI)** |
 | **Resend / SMTP (Nodemailer)** | Verification email, password reset, household invitations, scheduled reminder email | **Yes** (`NodemailerMailProvider`) | **No** | **No** | **No** *(spy tested)* | **Awaiting Authorization — Step 4 (Mandatory for Email)** |
 | **Azure Document Intelligence** | Optional cloud Prebuilt Invoice OCR (`AzureDocumentIntelligenceProvider`) | **Yes** | **No** | **No** *(local OCR active)* | **No** | **Optional — Awaiting Credentials if Desired** |
@@ -34,8 +34,8 @@
 
 ## 3. One-by-One Authorization Plan
 
-1. **Step 1 (Active Request): MongoDB Atlas** — Required for cloud database persistence, indexes, and multi-restart verification. Marketplace plugin `antigravity-plugins-partners/plugin/mongodb-atlas` is available; application connection still requires placing a `MONGODB_URI` for a dedicated user/staging cluster into gitignored `backend/.env`.
-2. **Step 2 (Next): Cloudflare R2** — Required for private cloud invoice/document storage. Marketplace plugin `antigravity-plugins-partners/plugin/cloudflare` is available; backend also requires scoped R2 credentials in `backend/.env`.
+1. **Step 1 (Completed & Live-Tested): MongoDB Atlas** — Connected via `antigravity-plugins-partners/plugin/mongodb-atlas` (`LIFTO` project `6b29830cd30ed19be0ed937c`, M0 Free cluster `lifto-dev` in `AP_SOUTH_1`, least-privilege `lifto_app` user scoped to `lifto_dev` & `lifto_staging_verify`, scoped IP access list). Verified 19 indexes in `lifto_dev`, `verify:integrations` isolated probe in `lifto_staging_verify`, and multi-restart persistence.
+2. **Step 2 (Active Request Next): Cloudflare R2** — Required for private cloud invoice/document storage. Marketplace plugin `antigravity-plugins-partners/plugin/cloudflare` is available; backend also requires scoped R2 credentials in `backend/.env`.
 3. **Step 3: OpenAI GPT API** — Required for live grounded AI assistant queries (`/assistant`). Requires `OPENAI_API_KEY` from a funded developer API project in `backend/.env`.
 4. **Step 4: Resend / SMTP Email** — Required for live verification, password reset, and household invitation emails. Requires `RESEND_API_KEY` (or SMTP credentials) + `EMAIL_FROM` in `backend/.env`.
 5. **Step 5 (Optional): Azure Document Intelligence / Web Push VAPID / Sentry / Hosting**.
