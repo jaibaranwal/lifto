@@ -18,7 +18,7 @@ import {
 import { env, getIntegrationCapabilities } from '../../config/env.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
-import { requireWorkspaceRole } from '../../middleware/workspaceAuth.js';
+import { requireWorkspaceRole, requireVerifiedEmail } from '../../middleware/workspaceAuth.js';
 import {
   AssetModel,
   CoverageModel,
@@ -53,6 +53,7 @@ export function createOperationsRouter(
   router.get(
     '/storage/usage',
     requireAuth,
+    requireVerifiedEmail,
     asyncHandler(async (_req, res) => {
       const caps = getIntegrationCapabilities(env);
       const snapshot = storage.getUsageSnapshot ? await storage.getUsageSnapshot() : null;

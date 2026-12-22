@@ -7,6 +7,7 @@ import { pinoHttp } from 'pino-http';
 import { pingDatabase } from './config/db.js';
 import { env, getIntegrationCapabilities } from './config/env.js';
 import { logger } from './config/logger.js';
+import { requireAuth } from './middleware/auth.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createAssetsRouter } from './modules/assets/assets.routes.js';
 import { createAssistantRouter } from './modules/assistant/assistant.routes.js';
@@ -16,6 +17,10 @@ import { createLifecycleRouter } from './modules/lifecycle/lifecycle.routes.js';
 import { createOperationsRouter } from './modules/operations/operations.routes.js';
 import { createPropertiesRouter } from './modules/properties/properties.routes.js';
 import { createWorkspacesRouter } from './modules/workspaces/workspaces.routes.js';
+import {
+  createGoogleTokenVerifier,
+  type GoogleTokenVerifier,
+} from './providers/auth/GoogleOAuthProvider.js';
 import { createLlmProvider, type LlmProvider } from './providers/llm/LlmProvider.js';
 import { createMailProvider, type MailProvider } from './providers/mail/MailProvider.js';
 import { createOcrProvider, type ServerOcrProvider } from './providers/ocr/OcrProvider.js';
@@ -26,6 +31,7 @@ export interface AppDependencies {
   mail?: MailProvider;
   ocr?: ServerOcrProvider;
   llm?: LlmProvider;
+  googleVerifier?: GoogleTokenVerifier;
 }
 
 export function createApp(deps: AppDependencies = {}) {
@@ -33,6 +39,7 @@ export function createApp(deps: AppDependencies = {}) {
   const mail = deps.mail ?? createMailProvider();
   const ocr = deps.ocr ?? createOcrProvider();
   const llm = deps.llm ?? createLlmProvider();
+  const googleVerifier = deps.googleVerifier ?? createGoogleTokenVerifier();
 
   const app = express();
   app.set('trust proxy', 1);
@@ -66,37 +73,49 @@ export function createApp(deps: AppDependencies = {}) {
     legacyHeaders: false,
   });
 
+  // Minimal public health probe — never expose storage buckets, model IDs, or infrastructure details publicly
   app.get('/api/v1/health', async (_req, res) => {
     const dbConnected = await pingDatabase();
-    const caps = getIntegrationCapabilities(env);
-    const storageUsage = storage.getUsageSnapshot
-      ? await storage.getUsageSnapshot().catch(() => null)
-      : null;
     res.status(dbConnected ? 200 : 503).json({
       status: dbConnected ? 'ok' : 'degraded',
       service: 'lifto-api',
       timestamp: new Date().toISOString(),
       database: {
         connected: dbConnected,
-        uriConfigured: caps.mongodbConfigured,
       },
-      integrations: {
-        storageBackend: storage.backend,
-        filebaseConfigured: caps.filebaseConfigured,
-        r2Configured: caps.r2Configured,
-        r2Status: caps.r2Status,
-        storageUsage,
-        openaiConfigured: caps.openaiConfigured,
-        openaiModel: llm.model,
-        azureOcrConfigured: caps.azureOcrConfigured,
-        emailConfigured: caps.emailConfigured,
-        webPushConfigured: caps.webPushConfigured,
+      capabilities: {
+        googleSignInEnabled: googleVerifier.isConfigured(),
+        aiEnabled: llm.isConfigured(),
+        emailVerificationRequired: true,
       },
     });
   });
 
+  // Detailed server integration capabilities restricted to authenticated users only
+  app.get('/api/v1/system/capabilities', requireAuth, async (_req, res) => {
+    const dbConnected = await pingDatabase();
+    const caps = getIntegrationCapabilities(env);
+    const storageUsage = storage.getUsageSnapshot
+      ? await storage.getUsageSnapshot().catch(() => null)
+      : null;
+    res.json({
+      databaseConnected: dbConnected,
+      storageBackend: storage.backend,
+      filebaseConfigured: caps.filebaseConfigured,
+      r2Configured: caps.r2Configured,
+      r2Status: caps.r2Status,
+      storageUsage,
+      googleSignInEnabled: googleVerifier.isConfigured(),
+      aiConfigured: llm.isConfigured(),
+      aiProvider: llm.isConfigured() ? llm.providerId : null,
+      azureOcrConfigured: caps.azureOcrConfigured,
+      emailConfigured: mail.isConfigured(),
+      webPushConfigured: caps.webPushConfigured,
+    });
+  });
+
   app.use('/api/v1/auth', authLimiter);
-  app.use('/api/v1', createAuthRouter(mail));
+  app.use('/api/v1', createAuthRouter(mail, googleVerifier));
   app.use('/api/v1', createWorkspacesRouter(mail));
   app.use('/api/v1', createPropertiesRouter());
   app.use('/api/v1', createAssetsRouter(storage));

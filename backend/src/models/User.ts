@@ -21,8 +21,12 @@ export interface IPushSubscriptionEntry {
 export interface IUser extends MongoDoc {
   name: string;
   email: string;
-  passwordHash: string;
+  passwordHash?: string | null;
+  googleSub?: string | null;
+  authProviders: Array<'password' | 'google'>;
+  avatarUrl?: string | null;
   emailVerified: boolean;
+  onboardingCompleted: boolean;
   emailVerificationToken?: {
     tokenHash: string;
     expiresAt: Date;
@@ -48,8 +52,15 @@ const UserSchema = new Schema<IUser>(
   {
     name: { type: String, required: true, trim: true, maxlength: 80 },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 160 },
-    passwordHash: { type: String, required: true, select: false },
+    passwordHash: { type: String, required: false, default: null, select: false },
+    googleSub: { type: String, default: null, select: false },
+    authProviders: {
+      type: [{ type: String, enum: ['password', 'google'] }],
+      default: ['password'],
+    },
+    avatarUrl: { type: String, default: null },
     emailVerified: { type: Boolean, default: false },
+    onboardingCompleted: { type: Boolean, default: false },
     emailVerificationToken: {
       type: {
         tokenHash: { type: String, required: true },
@@ -111,6 +122,14 @@ const UserSchema = new Schema<IUser>(
     lastLoginAt: { type: Date },
   },
   { timestamps: true, collection: 'users' }
+);
+
+UserSchema.index(
+  { googleSub: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { googleSub: { $type: 'string' } },
+  }
 );
 
 export const UserModel = mongoose.model<IUser>('User', UserSchema);

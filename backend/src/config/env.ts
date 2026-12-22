@@ -43,6 +43,16 @@ const envSchema = z.object({
   OPENAI_API_KEY: z.string().optional().default(''),
   OPENAI_MODEL: z.string().default('gpt-4o-mini'),
   OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
+  OLLAMA_BASE_URL: z.string().optional().default(''),
+  OLLAMA_MODEL: z.string().default('llama3.2'),
+
+  GOOGLE_CLIENT_ID: z.string().optional().default(''),
+  ALLOW_DEV_SEED: z
+    .preprocess(
+      (v) => (typeof v === 'string' ? v.trim().toLowerCase() === 'true' : v === true),
+      z.boolean()
+    )
+    .default(false),
 
   AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: z.string().optional().default(''),
   AZURE_DOCUMENT_INTELLIGENCE_KEY: z.string().optional().default(''),
@@ -90,6 +100,10 @@ export interface AppEnv {
   OPENAI_API_KEY: string;
   OPENAI_MODEL: string;
   OPENAI_TIMEOUT_MS: number;
+  OLLAMA_BASE_URL: string;
+  OLLAMA_MODEL: string;
+  GOOGLE_CLIENT_ID: string;
+  ALLOW_DEV_SEED: boolean;
   AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT: string;
   AZURE_DOCUMENT_INTELLIGENCE_KEY: string;
   RESEND_API_KEY: string;
@@ -142,7 +156,10 @@ export function getIntegrationCapabilities(config: AppEnv = env) {
         config.FILEBASE_BUCKET &&
         config.FILEBASE_ENDPOINT
     ),
+    googleSignInConfigured: Boolean(config.GOOGLE_CLIENT_ID),
+    ollamaConfigured: Boolean(config.OLLAMA_BASE_URL),
     openaiConfigured: Boolean(config.OPENAI_API_KEY),
+    aiConfigured: Boolean(config.OLLAMA_BASE_URL || config.OPENAI_API_KEY),
     azureOcrConfigured: Boolean(
       config.AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT && config.AZURE_DOCUMENT_INTELLIGENCE_KEY
     ),

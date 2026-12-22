@@ -506,6 +506,10 @@ export interface AuthUserDto {
   name: string;
   email: string;
   emailVerified: boolean;
+  onboardingCompleted: boolean;
+  authProviders: Array<'password' | 'google'>;
+  hasPassword: boolean;
+  avatarUrl?: string | null;
   preferences: {
     theme: 'light' | 'dark' | 'system';
     defaultCurrency: string;
@@ -513,3 +517,11 @@ export interface AuthUserDto {
   };
   createdAt: string;
 }
+
+export const onboardingInputSchema = z.object({
+  workspaceName: z.string().trim().min(1, 'Workspace name is required').max(80),
+  workspaceType: z.enum(['personal', 'household']).default('household'),
+  currency: currencySchema.default('INR'),
+  locale: z.string().trim().min(2).max(20).default('en-IN'),
+  timezone: z.string().trim().min(2).max(64).default('Asia/Kolkata'),
+});

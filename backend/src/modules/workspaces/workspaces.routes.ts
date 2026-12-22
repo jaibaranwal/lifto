@@ -11,7 +11,7 @@ import {
 import { env } from '../../config/env.js';
 import { requireAuth } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
-import { requireWorkspaceRole } from '../../middleware/workspaceAuth.js';
+import { requireWorkspaceRole, requireVerifiedEmail } from '../../middleware/workspaceAuth.js';
 import {
   SubscriptionEntitlementModel,
   UserModel,
@@ -35,6 +35,7 @@ export function createWorkspacesRouter(mailProvider: MailProvider = createMailPr
   router.get(
     '/workspaces',
     requireAuth,
+    requireVerifiedEmail,
     asyncHandler(async (req, res) => {
       const memberships = await WorkspaceMembershipModel.find({
         userId: req.user!.objectId,
@@ -65,6 +66,7 @@ export function createWorkspacesRouter(mailProvider: MailProvider = createMailPr
   router.post(
     '/workspaces',
     requireAuth,
+    requireVerifiedEmail,
     validateBody(
       z.object({
         clientId: uuidSchema.optional(),
@@ -195,6 +197,9 @@ export function createWorkspacesRouter(mailProvider: MailProvider = createMailPr
     asyncHandler(async (req, res) => {
       const user = await UserModel.findById(req.user!.id).select('+passwordHash');
       if (!user) throw new NotFoundError('User not found');
+      if (!user.passwordHash) {
+        throw new UnauthorizedError('Set an account password before deleting a workspace');
+      }
       const ok = await bcrypt.compare((req.body as { password: string }).password, user.passwordHash);
       if (!ok) throw new UnauthorizedError('Incorrect password', 'INVALID_CREDENTIALS');
 
@@ -298,6 +303,7 @@ export function createWorkspacesRouter(mailProvider: MailProvider = createMailPr
   router.post(
     '/workspaces/invites/accept',
     requireAuth,
+    requireVerifiedEmail,
     validateBody(z.object({ token: z.string().min(10) })),
     asyncHandler(async (req, res) => {
       const { token } = req.body as { token: string };
@@ -417,7 +423,11 @@ export function createWorkspacesRouter(mailProvider: MailProvider = createMailPr
     asyncHandler(async (req, res) => {
       const { targetUserId, password } = req.body as { targetUserId: string; password: string };
       const ownerUser = await UserModel.findById(req.user!.id).select('+passwordHash');
-      if (!ownerUser || !(await bcrypt.compare(password, ownerUser.passwordHash))) {
+      if (
+        !ownerUser ||
+        !ownerUser.passwordHash ||
+        !(await bcrypt.compare(password, ownerUser.passwordHash))
+      ) {
         throw new UnauthorizedError('Password confirmation failed');
       }
 

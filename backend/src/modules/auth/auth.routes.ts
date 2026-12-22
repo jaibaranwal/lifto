@@ -2,11 +2,18 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import { loginInputSchema, registerInputSchema } from '@lifto/shared';
+import {
+  loginInputSchema,
+  onboardingInputSchema,
+  registerInputSchema,
+  uuidSchema,
+  type AuthUserDto,
+} from '@lifto/shared';
 import { env } from '../../config/env.js';
 import { requireAuth, signAccessToken } from '../../middleware/auth.js';
 import { csrfGuard } from '../../middleware/csrfGuard.js';
 import { validateBody } from '../../middleware/validate.js';
+import { requireVerifiedEmail } from '../../middleware/workspaceAuth.js';
 import {
   SubscriptionEntitlementModel,
   UserModel,
@@ -14,6 +21,10 @@ import {
   WorkspaceModel,
   type IUser,
 } from '../../models/index.js';
+import {
+  createGoogleTokenVerifier,
+  type GoogleTokenVerifier,
+} from '../../providers/auth/GoogleOAuthProvider.js';
 import { createMailProvider, type MailProvider } from '../../providers/mail/MailProvider.js';
 import { generateRandomToken, sha256Hex } from '../../utils/crypto.js';
 import {
@@ -48,19 +59,68 @@ function clearRefreshCookie(res: Response): void {
   });
 }
 
-function serializeUser(user: IUser) {
+function serializeUser(user: IUser): AuthUserDto {
+  const providers: Array<'password' | 'google'> =
+    Array.isArray(user.authProviders) && user.authProviders.length > 0
+      ? user.authProviders
+      : ['password'];
   return {
     id: String(user._id),
     name: user.name,
     email: user.email,
     emailVerified: user.emailVerified,
+    onboardingCompleted: Boolean(user.onboardingCompleted),
+    authProviders: providers,
+    hasPassword: providers.includes('password'),
+    avatarUrl: user.avatarUrl ?? null,
     preferences: user.preferences,
     createdAt: user.createdAt.toISOString(),
   };
 }
 
-export function createAuthRouter(mailProvider: MailProvider = createMailProvider()): Router {
+async function createInitialPersonalWorkspace(user: IUser): Promise<string> {
+  const workspaceClientId = crypto.randomUUID();
+  await WorkspaceModel.create({
+    clientId: workspaceClientId,
+    name: `${user.name.split(' ')[0] || 'My'}'s Household`,
+    type: 'household',
+    ownerUserId: user._id,
+    currency: user.preferences.defaultCurrency || 'INR',
+    locale: user.preferences.locale || 'en-IN',
+    timezone: 'Asia/Kolkata',
+  });
+  await WorkspaceMembershipModel.create({
+    clientId: crypto.randomUUID(),
+    workspaceId: workspaceClientId,
+    userId: user._id,
+    invitedEmail: user.email,
+    role: 'owner',
+    status: 'active',
+    invitedByUserId: user._id,
+    acceptedAt: new Date(),
+  });
+  await SubscriptionEntitlementModel.create({
+    workspaceId: workspaceClientId,
+    planTier: 'cloud-individual',
+    status: 'active',
+  });
+  return workspaceClientId;
+}
+
+export function createAuthRouter(
+  mailProvider: MailProvider = createMailProvider(),
+  googleVerifier: GoogleTokenVerifier = createGoogleTokenVerifier()
+): Router {
   const router = Router();
+
+  router.get('/auth/google/config', (_req, res) => {
+    const enabled = googleVerifier.isConfigured();
+    res.json({
+      enabled,
+      clientId: enabled ? googleVerifier.clientId : null,
+      scopes: ['openid', 'email', 'profile'],
+    });
+  });
 
   router.post(
     '/auth/register',
@@ -84,7 +144,9 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
         name,
         email: normalizedEmail,
         passwordHash,
+        authProviders: ['password'],
         emailVerified: false,
+        onboardingCompleted: false,
         emailVerificationToken: {
           tokenHash: sha256Hex(rawVerifyToken),
           expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
@@ -100,32 +162,7 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
         lastLoginAt: new Date(),
       });
 
-      // Provision initial household workspace + owner membership + default entitlement
-      const workspaceClientId = crypto.randomUUID();
-      await WorkspaceModel.create({
-        clientId: workspaceClientId,
-        name: `${name.split(' ')[0]}'s Household`,
-        type: 'household',
-        ownerUserId: user._id,
-        currency: 'INR',
-        locale: 'en-IN',
-        timezone: 'Asia/Kolkata',
-      });
-      await WorkspaceMembershipModel.create({
-        clientId: crypto.randomUUID(),
-        workspaceId: workspaceClientId,
-        userId: user._id,
-        invitedEmail: normalizedEmail,
-        role: 'owner',
-        status: 'active',
-        invitedByUserId: user._id,
-        acceptedAt: new Date(),
-      });
-      await SubscriptionEntitlementModel.create({
-        workspaceId: workspaceClientId,
-        planTier: 'cloud-individual',
-        status: 'active',
-      });
+      await createInitialPersonalWorkspace(user);
 
       const verifyUrl = `${env.CLIENT_URL}/auth?verifyToken=${rawVerifyToken}`;
       const mailResult = await mailProvider.send({
@@ -148,6 +185,210 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
         emailDispatch: {
           delivered: mailResult.delivered,
           provider: mailResult.provider,
+        },
+        ...(env.NODE_ENV === 'development' && !mailProvider.isConfigured()
+          ? { devVerificationToken: rawVerifyToken }
+          : {}),
+      });
+    })
+  );
+
+  router.post(
+    '/auth/google',
+    validateBody(z.object({ credential: z.string().min(20) })),
+    asyncHandler(async (req, res) => {
+      const { credential } = req.body as { credential: string };
+      const identity = await googleVerifier.verifyIdToken(credential);
+
+      const now = new Date();
+      const rawRefreshToken = generateRandomToken(32);
+      const familyId = crypto.randomUUID();
+      const refreshEntry = {
+        tokenHash: sha256Hex(rawRefreshToken),
+        familyId,
+        expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
+        userAgent: req.get('user-agent') ?? '',
+        createdAt: now,
+      };
+
+      let user = (await UserModel.findOne({ googleSub: identity.sub }).select(
+        '+googleSub +refreshTokens +passwordHash'
+      )) as (IUser & { save: () => Promise<unknown> }) | null;
+      let isNewUser = false;
+
+      if (!user) {
+        user = (await UserModel.findOne({ email: identity.email }).select(
+          '+googleSub +refreshTokens +passwordHash +emailVerificationToken'
+        )) as (IUser & { save: () => Promise<unknown> }) | null;
+
+        if (user) {
+          // Account-takeover protection: if an unverified password account existed, drop unverified password credentials
+          if (!user.emailVerified) {
+            user.passwordHash = null;
+            user.emailVerificationToken = null;
+            user.refreshTokens = [];
+            user.authProviders = ['google'];
+          } else if (!user.authProviders.includes('google')) {
+            user.authProviders = [...user.authProviders, 'google'];
+          }
+          user.googleSub = identity.sub;
+          user.emailVerified = true;
+          if (!user.name || user.name === 'LIFTO User') user.name = identity.name;
+          if (identity.picture) user.avatarUrl = identity.picture;
+        } else {
+          isNewUser = true;
+          user = await UserModel.create({
+            name: identity.name,
+            email: identity.email,
+            googleSub: identity.sub,
+            passwordHash: null,
+            authProviders: ['google'],
+            avatarUrl: identity.picture ?? null,
+            emailVerified: true,
+            onboardingCompleted: false,
+            refreshTokens: [refreshEntry],
+            lastLoginAt: now,
+          });
+          await createInitialPersonalWorkspace(user);
+        }
+      }
+
+      if (!isNewUser) {
+        user.avatarUrl = identity.picture ?? user.avatarUrl ?? null;
+        user.refreshTokens = [...user.refreshTokens.filter((t) => t.expiresAt > now).slice(-9), refreshEntry];
+        user.lastLoginAt = now;
+        await user.save();
+      }
+
+      const accessToken = signAccessToken({
+        id: String(user._id),
+        email: user.email,
+        name: user.name,
+      });
+      setRefreshCookie(res, rawRefreshToken);
+
+      res.status(isNewUser ? 201 : 200).json({
+        user: serializeUser(user),
+        accessToken,
+        isNewUser,
+      });
+    })
+  );
+
+  router.post(
+    '/auth/google/link',
+    requireAuth,
+    validateBody(z.object({ credential: z.string().min(20) })),
+    asyncHandler(async (req, res) => {
+      const { credential } = req.body as { credential: string };
+      const identity = await googleVerifier.verifyIdToken(credential);
+
+      const user = await UserModel.findById(req.user!.id).select('+googleSub');
+      if (!user) throw new NotFoundError('User not found');
+
+      if (identity.email !== user.email.toLowerCase()) {
+        throw new UnauthorizedError(
+          'Google account email must match your LIFTO account email to link safely',
+          'GOOGLE_EMAIL_MISMATCH'
+        );
+      }
+
+      const existingSubOwner = await UserModel.findOne({
+        googleSub: identity.sub,
+        _id: { $ne: user._id },
+      });
+      if (existingSubOwner) {
+        throw new ConflictError('This Google account is already linked to another user', 'GOOGLE_ALREADY_LINKED');
+      }
+
+      user.googleSub = identity.sub;
+      user.emailVerified = true;
+      user.emailVerificationToken = null;
+      if (!user.authProviders.includes('google')) {
+        user.authProviders = [...user.authProviders, 'google'];
+      }
+      if (identity.picture) user.avatarUrl = identity.picture;
+      await user.save();
+
+      res.json({ data: serializeUser(user) });
+    })
+  );
+
+  router.delete(
+    '/auth/google/link',
+    requireAuth,
+    asyncHandler(async (req, res) => {
+      const user = await UserModel.findById(req.user!.id).select('+googleSub +passwordHash');
+      if (!user) throw new NotFoundError('User not found');
+      if (!user.passwordHash || !user.authProviders.includes('password')) {
+        throw new ConflictError(
+          'Set an account password before unlinking Sign in with Google',
+          'PASSWORD_REQUIRED'
+        );
+      }
+      user.googleSub = null;
+      user.authProviders = user.authProviders.filter((p) => p !== 'google');
+      if (user.authProviders.length === 0) user.authProviders = ['password'];
+      await user.save();
+      res.json({ data: serializeUser(user) });
+    })
+  );
+
+  router.post(
+    '/auth/onboarding',
+    requireAuth,
+    requireVerifiedEmail,
+    validateBody(
+      onboardingInputSchema.extend({
+        workspaceId: uuidSchema.optional(),
+      })
+    ),
+    asyncHandler(async (req, res) => {
+      const body = req.body as z.infer<typeof onboardingInputSchema> & { workspaceId?: string };
+      const user = await UserModel.findById(req.user!.id);
+      if (!user) throw new NotFoundError('User not found');
+
+      let workspace = body.workspaceId
+        ? await WorkspaceModel.findOne({
+            clientId: body.workspaceId,
+            ownerUserId: user._id,
+            deletedAt: null,
+          })
+        : await WorkspaceModel.findOne({
+            ownerUserId: user._id,
+            deletedAt: null,
+          }).sort({ createdAt: 1 });
+
+      if (!workspace) {
+        const wsId = await createInitialPersonalWorkspace(user);
+        workspace = await WorkspaceModel.findOne({ clientId: wsId, deletedAt: null });
+      }
+      if (!workspace) throw new NotFoundError('Workspace not found');
+
+      workspace.name = body.workspaceName;
+      workspace.type = body.workspaceType;
+      workspace.currency = body.currency;
+      workspace.locale = body.locale;
+      workspace.timezone = body.timezone;
+      await workspace.save();
+
+      user.preferences = {
+        ...user.preferences,
+        defaultCurrency: body.currency,
+        locale: body.locale,
+      };
+      user.onboardingCompleted = true;
+      await user.save();
+
+      res.json({
+        user: serializeUser(user),
+        workspace: {
+          ...workspace.toObject(),
+          ownerUserId: String(workspace.ownerUserId),
+          myRole: 'owner' as const,
+          createdAt: workspace.createdAt.toISOString(),
+          updatedAt: workspace.updatedAt.toISOString(),
+          deletedAt: null,
         },
       });
     })
@@ -204,6 +445,9 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
 
       res.status(202).json({
         emailDispatch: { delivered: mailResult.delivered, provider: mailResult.provider },
+        ...(env.NODE_ENV === 'development' && !mailProvider.isConfigured()
+          ? { devVerificationToken: rawVerifyToken }
+          : {}),
       });
     })
   );
@@ -218,6 +462,12 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
       );
       if (!user) {
         throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
+      }
+      if (!user.passwordHash) {
+        throw new UnauthorizedError(
+          'This account uses Sign in with Google. Sign in with Google or reset your password first.',
+          'PASSWORD_NOT_SET'
+        );
       }
 
       const valid = await bcrypt.compare(password, user.passwordHash);
@@ -404,6 +654,10 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
       }
 
       user.passwordHash = await bcrypt.hash(password, 12);
+      if (!user.authProviders.includes('password')) {
+        user.authProviders = [...user.authProviders, 'password'];
+      }
+      user.emailVerified = true;
       user.resetToken = null;
       user.refreshTokens = [];
       await user.save();
@@ -460,24 +714,28 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
     requireAuth,
     validateBody(
       z.object({
-        currentPassword: z.string().min(1),
+        currentPassword: z.string().optional(),
         newPassword: z.string().min(10).max(128),
       })
     ),
     asyncHandler(async (req, res) => {
       const { currentPassword, newPassword } = req.body as {
-        currentPassword: string;
+        currentPassword?: string;
         newPassword: string;
       };
       const user = await UserModel.findById(req.user!.id).select('+passwordHash +refreshTokens');
       if (!user) throw new NotFoundError('User not found');
 
-      const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-      if (!valid) {
-        throw new UnauthorizedError('Current password is incorrect', 'INVALID_CREDENTIALS');
+      if (user.passwordHash) {
+        if (!currentPassword || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+          throw new UnauthorizedError('Current password is incorrect', 'INVALID_CREDENTIALS');
+        }
       }
 
       user.passwordHash = await bcrypt.hash(newPassword, 12);
+      if (!user.authProviders.includes('password')) {
+        user.authProviders = [...user.authProviders, 'password'];
+      }
       user.refreshTokens = [];
       await user.save();
       clearRefreshCookie(res);
@@ -488,15 +746,26 @@ export function createAuthRouter(mailProvider: MailProvider = createMailProvider
   router.delete(
     '/users/me',
     requireAuth,
-    validateBody(z.object({ password: z.string().min(1) })),
+    validateBody(
+      z.object({
+        password: z.string().optional(),
+        confirmDelete: z.string().optional(),
+      })
+    ),
     asyncHandler(async (req, res) => {
-      const { password } = req.body as { password: string };
+      const { password, confirmDelete } = req.body as {
+        password?: string;
+        confirmDelete?: string;
+      };
       const user = await UserModel.findById(req.user!.id).select('+passwordHash');
       if (!user) throw new NotFoundError('User not found');
 
-      const valid = await bcrypt.compare(password, user.passwordHash);
-      if (!valid) {
-        throw new UnauthorizedError('Incorrect password', 'INVALID_CREDENTIALS');
+      if (user.passwordHash) {
+        if (!password || !(await bcrypt.compare(password, user.passwordHash))) {
+          throw new UnauthorizedError('Incorrect password', 'INVALID_CREDENTIALS');
+        }
+      } else if (confirmDelete !== 'DELETE') {
+        throw new UnauthorizedError('Confirmation "DELETE" is required', 'CONFIRMATION_REQUIRED');
       }
 
       // Check if user owns any shared workspace with other active members
