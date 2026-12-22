@@ -49,7 +49,7 @@ interface EditableLineItem {
 }
 
 export function AddAssetPage() {
-  const { mode } = useAuth();
+  const { mode, backendHealth } = useAuth();
   const { activeWorkspace, activeWorkspaceId, properties, refreshWorkspaceData } = useWorkspace();
   const { pushToast } = useToast();
   const navigate = useNavigate();
@@ -169,21 +169,15 @@ export function AddAssetPage() {
       setAcquisitionDate(f.purchaseDate.value);
     }
     if (f.purchasePriceMinor.currency) setCurrency(f.purchasePriceMinor.currency);
-    if (f.sellerName.value) setSellerName(f.sellerName.value);
-    if (f.sellerTaxId.value) {
-      setSellerTaxId(f.sellerTaxId.value);
+    setSellerName(f.sellerName.value ?? '');
+    setSellerTaxId(f.sellerTaxId.value ?? '');
+    setInvoiceNumber(f.invoiceNumber.value ?? '');
+    setTaxMajor(f.taxAmountMinor.value !== null ? String(f.taxAmountMinor.value / 100) : '');
+    setReturnWindowDays(
+      f.returnWindowDays.value !== null ? String(f.returnWindowDays.value) : ''
+    );
+    if (draft.status !== 'failed') {
       setShowOptionalTax(true);
-    }
-    if (f.invoiceNumber.value) {
-      setInvoiceNumber(f.invoiceNumber.value);
-      setShowOptionalTax(true);
-    }
-    if (f.taxAmountMinor.value !== null) {
-      setTaxMajor(String(f.taxAmountMinor.value / 100));
-      setShowOptionalTax(true);
-    }
-    if (f.returnWindowDays.value !== null) {
-      setReturnWindowDays(String(f.returnWindowDays.value));
     }
 
     const cat = (ASSET_CATEGORIES as readonly string[]).includes(f.category.value ?? '')
@@ -217,8 +211,36 @@ export function AddAssetPage() {
           warrantyMonths: f.warrantyMonths.value !== null ? String(f.warrantyMonths.value) : '',
         },
       ]);
-      if (f.model.value || f.serialNumber.value) setShowOptionalIds(true);
+      setShowOptionalIds(true);
     }
+  };
+
+  const getFieldHint = (
+    field: { value: unknown; confidence: number } | undefined,
+    currentVal: string
+  ): string | undefined => {
+    if (!prep) return undefined;
+    if (field && field.value !== null && field.value !== '' && field.confidence < 0.7) {
+      return 'Uncertain OCR reading — verify against document';
+    }
+    if (!currentVal.trim() && (!field || field.value === null || field.value === '')) {
+      return 'Not detected — enter manually if shown on invoice';
+    }
+    return undefined;
+  };
+
+  const fieldCls = (
+    field: { value: unknown; confidence: number } | undefined,
+    currentVal: string,
+    extra = ''
+  ) => {
+    const needsCheck =
+      Boolean(prep) &&
+      ((field && field.value !== null && field.confidence < 0.7) ||
+        (!currentVal.trim() && (!field || field.value === null || field.value === '')));
+    return `${inputCls} ${extra} ${
+      needsCheck ? 'border-amber-400 dark:border-amber-700' : ''
+    }`;
   };
 
   const handleFileChosen = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -234,8 +256,8 @@ export function AddAssetPage() {
 
     try {
       let result: ExtractionPreparationResult;
-      if (mode === 'cloud' && activeWorkspaceId) {
-        setProgressStage('Computing SHA-256 & extracting invoice via Multer API');
+      if (mode === 'cloud' && activeWorkspaceId && backendHealth.azureOcrConfigured) {
+        setProgressStage('Computing SHA-256 & extracting invoice via Cloud OCR');
         setProgressPct(35);
         const prepared = await processAndExtractInvoice(file, {
           defaultCurrency,
@@ -262,6 +284,7 @@ export function AddAssetPage() {
           });
         }
       } else {
+        // Prefer browser-side PDF.js / Tesseract.js extraction before uploading original file (prevents Render Free RAM spikes)
         result = await processAndExtractInvoice(file, {
           defaultCurrency,
           signal: controller.signal,
@@ -796,14 +819,7 @@ export function AddAssetPage() {
                     <div className="grid gap-3 sm:grid-cols-2">
                       <Field
                         label="Asset Name *"
-                        hint={
-                          idx === 0 &&
-                          prep &&
-                          prep.draft.fields.name.value &&
-                          prep.draft.fields.name.confidence < 0.5
-                            ? 'Check this — low OCR confidence'
-                            : undefined
-                        }
+                        hint={getFieldHint(idx === 0 ? prep?.draft.fields.name : undefined, item.name)}
                       >
                         <input
                           type="text"
@@ -817,7 +833,7 @@ export function AddAssetPage() {
                             )
                           }
                           placeholder="e.g., Air Purifier AP-300"
-                          className={inputCls}
+                          className={fieldCls(idx === 0 ? prep?.draft.fields.name : undefined, item.name)}
                         />
                       </Field>
 
@@ -843,7 +859,10 @@ export function AddAssetPage() {
                         </select>
                       </Field>
 
-                      <Field label={`Price (${currency})`}>
+                      <Field
+                        label={`Price (${currency})`}
+                        hint={getFieldHint(idx === 0 ? prep?.draft.fields.purchasePriceMinor : undefined, item.priceMajor)}
+                      >
                         <input
                           type="number"
                           step="0.01"
@@ -857,11 +876,18 @@ export function AddAssetPage() {
                             )
                           }
                           placeholder="0.00"
-                          className={`${inputCls} tabular-nums`}
+                          className={fieldCls(
+                            idx === 0 ? prep?.draft.fields.purchasePriceMinor : undefined,
+                            item.priceMajor,
+                            'tabular-nums'
+                          )}
                         />
                       </Field>
 
-                      <Field label="Brand">
+                      <Field
+                        label="Brand"
+                        hint={getFieldHint(idx === 0 ? prep?.draft.fields.brand : undefined, item.brand)}
+                      >
                         <input
                           type="text"
                           value={item.brand}
@@ -873,14 +899,17 @@ export function AddAssetPage() {
                             )
                           }
                           placeholder="e.g., Sony, LG, Bosch"
-                          className={inputCls}
+                          className={fieldCls(idx === 0 ? prep?.draft.fields.brand : undefined, item.brand)}
                         />
                       </Field>
                     </div>
 
                     {showOptionalIds && (
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <Field label="Model">
+                        <Field
+                          label="Model"
+                          hint={getFieldHint(idx === 0 ? prep?.draft.fields.model : undefined, item.model)}
+                        >
                           <input
                             type="text"
                             value={item.model}
@@ -891,7 +920,7 @@ export function AddAssetPage() {
                                 )
                               )
                             }
-                            className={inputCls}
+                            className={fieldCls(idx === 0 ? prep?.draft.fields.model : undefined, item.model)}
                           />
                         </Field>
                         <Field label="Serial Number">
@@ -912,7 +941,10 @@ export function AddAssetPage() {
                     )}
 
                     {showOptionalWarranty && (
-                      <Field label="Manufacturer Warranty (months)">
+                      <Field
+                        label="Manufacturer Warranty (months)"
+                        hint={getFieldHint(idx === 0 ? prep?.draft.fields.warrantyMonths : undefined, item.warrantyMonths)}
+                      >
                         <input
                           type="number"
                           min="0"
@@ -926,7 +958,11 @@ export function AddAssetPage() {
                             )
                           }
                           placeholder="e.g., 12 or 24"
-                          className={`${inputCls} tabular-nums`}
+                          className={fieldCls(
+                            idx === 0 ? prep?.draft.fields.warrantyMonths : undefined,
+                            item.warrantyMonths,
+                            'tabular-nums'
+                          )}
                         />
                       </Field>
                     )}
@@ -936,13 +972,16 @@ export function AddAssetPage() {
 
               {/* Essential Purchase & Placement */}
               <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Purchase Date (YYYY-MM-DD) *">
+                <Field
+                  label="Purchase Date (YYYY-MM-DD) *"
+                  hint={getFieldHint(prep?.draft.fields.purchaseDate, acquisitionDate)}
+                >
                   <input
                     type="date"
                     required
                     value={acquisitionDate}
                     onChange={(e) => setAcquisitionDate(e.target.value)}
-                    className={`${inputCls} tabular-nums`}
+                    className={fieldCls(prep?.draft.fields.purchaseDate, acquisitionDate, 'tabular-nums')}
                   />
                 </Field>
 
@@ -991,13 +1030,16 @@ export function AddAssetPage() {
                   </select>
                 </Field>
 
-                <Field label="Seller / Retailer">
+                <Field
+                  label="Seller / Retailer"
+                  hint={getFieldHint(prep?.draft.fields.sellerName, sellerName)}
+                >
                   <input
                     type="text"
                     value={sellerName}
                     onChange={(e) => setSellerName(e.target.value)}
                     placeholder="e.g., Retail Store / Marketplace"
-                    className={inputCls}
+                    className={fieldCls(prep?.draft.fields.sellerName, sellerName)}
                   />
                 </Field>
 
@@ -1077,30 +1119,39 @@ export function AddAssetPage() {
                 </button>
                 {showOptionalTax && (
                   <div className="grid gap-3 pt-1 sm:grid-cols-3">
-                    <Field label="Invoice Number">
+                    <Field
+                      label="Invoice Number"
+                      hint={getFieldHint(prep?.draft.fields.invoiceNumber, invoiceNumber)}
+                    >
                       <input
                         type="text"
                         value={invoiceNumber}
                         onChange={(e) => setInvoiceNumber(e.target.value)}
-                        className={inputCls}
+                        className={fieldCls(prep?.draft.fields.invoiceNumber, invoiceNumber)}
                       />
                     </Field>
-                    <Field label="Seller Tax ID / GSTIN">
+                    <Field
+                      label="Seller Tax ID / GSTIN"
+                      hint={getFieldHint(prep?.draft.fields.sellerTaxId, sellerTaxId)}
+                    >
                       <input
                         type="text"
                         value={sellerTaxId}
                         onChange={(e) => setSellerTaxId(e.target.value)}
-                        className={inputCls}
+                        className={fieldCls(prep?.draft.fields.sellerTaxId, sellerTaxId)}
                       />
                     </Field>
-                    <Field label={`Tax Amount (${currency})`}>
+                    <Field
+                      label={`Tax Amount (${currency})`}
+                      hint={getFieldHint(prep?.draft.fields.taxAmountMinor, taxMajor)}
+                    >
                       <input
                         type="number"
                         step="0.01"
                         min="0"
                         value={taxMajor}
                         onChange={(e) => setTaxMajor(e.target.value)}
-                        className={`${inputCls} tabular-nums`}
+                        className={fieldCls(prep?.draft.fields.taxAmountMinor, taxMajor, 'tabular-nums')}
                       />
                     </Field>
                   </div>

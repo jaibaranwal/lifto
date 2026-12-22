@@ -36,6 +36,7 @@ backend/uploads/
 backend/local-storage/
 *.ocr.tmp
 *.tmp
+*.traineddata
 
 # Keys, certificates & credential files
 *.pem

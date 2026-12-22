@@ -125,18 +125,22 @@ export function parseInvoiceText(
   const dateParsed = parseDateCandidate(rawText);
   const priceParsed = extractTotalMinor(rawText, currency);
 
-  const taxMatch = rawText.match(
-    /(?:total\s+tax|gst|cgst\s*\+\s*sgst|igst|tax\s+amount)\s*[:-]?\s*(?:INR|Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i
-  );
+  const taxMatch =
+    rawText.match(
+      /(?:total\s+tax|tax\s+amount|gst\s+amount|cgst\s*\+\s*sgst|igst)\s*[:-]?\s*(?:INR|Rs\.?|₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)(?!\s*%)/i
+    ) ??
+    rawText.match(
+      /\bgst(?:\s*(?:@|\(\s*)\s*\d+(?:\.\d+)?\s*%?\)?)?\s*[:-]+\s*(?:INR|Rs\.?|₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)(?!\s*%)/i
+    );
   const taxAmountMinor = taxMatch ? toMinorUnits(taxMatch[1], currency) ?? null : null;
 
   const invMatch = rawText.match(
-    /(?:invoice\s*(?:no|num|number|#)|bill\s*no|inv\s*#?)\s*[:.-]?\s*([A-Z0-9][A-Z0-9-/]{2,30})/i
+    /\b(?:invoice\s*(?:no|num|number|#)|bill\s*(?:no|num|number|#)|inv\s*(?:no|num|number|#)|inv\s*[:#-])\s*[:.#-]?\s*([A-Z0-9][A-Z0-9-/]{2,30})/i
   );
 
   const gstinMatch = rawText.match(/\b(\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z])\b/);
 
-  const soldByMatch = rawText.match(/(?:sold\s+by|seller|billed\s+by)\s*[:-]?\s*([^\n]{3,80})/i);
+  const soldByMatch = rawText.match(/(?:sold\s+by|seller|vendor|dealer|billed\s+by)\s*[:-]?\s*([^\n]{3,80})/i);
   const sellerName = soldByMatch
     ? soldByMatch[1].trim()
     : lines[0] && !/invoice|tax|bill/i.test(lines[0])
@@ -145,11 +149,19 @@ export function parseInvoiceText(
 
   let warrantyMonths: number | null = null;
   const yearWarranty =
-    rawText.match(/(\d{1,2})\s*(?:year|yr)s?\s*(?:manufacturer\s*)?warranty/i) ??
-    rawText.match(/(?:manufacturer\s*)?warranty\s*[:-]?\s*(\d{1,2})\s*(?:year|yr)s?/i);
+    rawText.match(
+      /(\d{1,2})\s*(?:year|yr)s?\s*(?:(?:manufacturer|standard|brand|company|onsite|on-site|comprehensive|extended)\s+)*warranty/i
+    ) ??
+    rawText.match(
+      /(?:(?:manufacturer|standard|brand|company|onsite|on-site|comprehensive|extended)\s+)*warranty(?:\s+(?:duration|period|term))?\s*[:-]?\s*(\d{1,2})\s*(?:year|yr)s?/i
+    );
   const monthWarranty =
-    rawText.match(/(\d{1,3})\s*months?\s*(?:manufacturer\s*)?warranty/i) ??
-    rawText.match(/(?:manufacturer\s*)?warranty\s*[:-]?\s*(\d{1,3})\s*months?/i);
+    rawText.match(
+      /(\d{1,3})\s*months?\s*(?:(?:manufacturer|standard|brand|company|onsite|on-site|comprehensive|extended)\s+)*warranty/i
+    ) ??
+    rawText.match(
+      /(?:(?:manufacturer|standard|brand|company|onsite|on-site|comprehensive|extended)\s+)*warranty(?:\s+(?:duration|period|term))?\s*[:-]?\s*(\d{1,3})\s*months?/i
+    );
   if (yearWarranty) warrantyMonths = Number(yearWarranty[1]) * 12;
   else if (monthWarranty) warrantyMonths = Number(monthWarranty[1]);
 
@@ -172,9 +184,9 @@ export function parseInvoiceText(
 
   const lineItems: InvoiceLineItemDraft[] = [];
   const itemLineRegex =
-    /^(.{4,80}?)\s+(?:qty[:\s]*)?(\d{1,2})\s+(?:INR|Rs\.?|₹|\$)?\s*([\d,]+(?:\.\d{1,2})?)$/i;
+    /^(.{4,80}?)(?:\s*[-|]\s*|\s+)(?:qty[:\s]*)?(\d{1,2})(?:\s*[-|]\s*|\s+)(?:INR|Rs\.?|₹|\$|€|£)?\s*([\d,]+(?:\.\d{1,2})?)$/i;
   for (const line of lines) {
-    if (/total|subtotal|gst|tax|discount|shipping|invoice/i.test(line)) continue;
+    if (/total|subtotal|gst|tax|discount|shipping|invoice|warranty|gstin|date/i.test(line)) continue;
     const m = line.match(itemLineRegex);
     if (m) {
       const amountMinor = toMinorUnits(m[3], currency) ?? null;
@@ -189,13 +201,18 @@ export function parseInvoiceText(
     }
   }
 
+  const productLabelMatch = rawText.match(
+    /(?:product\s*(?:name|description)?|item\s*(?:name|description)?)\s*[:-]\s*([^\n]{3,90})/i
+  );
+
   const candidateName =
     lineItems[0]?.description ??
+    (productLabelMatch ? productLabelMatch[1].trim() : null) ??
     lines.find(
       (l) =>
         l.length >= 4 &&
         l.length <= 90 &&
-        !/tax\s*invoice|gstin|sold\s*by|total|subtotal|date|page\s+\d/i.test(l) &&
+        !/tax\s*invoice|gstin|sold\s*by|vendor|seller|total|subtotal|date|page\s+\d/i.test(l) &&
         l !== sellerName
     ) ??
     null;

@@ -1,3 +1,4 @@
+import os from 'node:os';
 import { parseInvoiceText, toMinorUnits, type AllowedDocumentMimeType, type InvoiceDraft } from '@lifto/shared';
 import { env, getIntegrationCapabilities } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
@@ -232,7 +233,7 @@ export class LocalBackendOcrProvider implements ServerOcrProvider {
     let worker: Awaited<ReturnType<(typeof import('tesseract.js'))['createWorker']>> | null = null;
     try {
       const { createWorker } = await import('tesseract.js');
-      worker = await createWorker('eng');
+      worker = await createWorker('eng', 1, { cachePath: os.tmpdir() });
       const { data } = await worker.recognize(input.buffer);
       const meanConf = Math.max(0, Math.min(1, (data.confidence ?? 50) / 100));
       return parseInvoiceText(data.text ?? '', 'tesseract-node', meanConf, currency);
