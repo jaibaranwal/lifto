@@ -2,7 +2,9 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { AuthUserDto } from '@lifto/shared';
 import {
   apiClient,
+  getAccessToken,
   getApiErrorMessage,
+  refreshSessionSingleFlight,
   setAccessToken,
   subscribeAuthBroadcast,
 } from '../api/client';
@@ -173,21 +175,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const isLocalMode =
+      LOCAL_MODE_ENABLED &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('lifto.mode') === 'local';
+
     async function boot() {
-      await refreshBackendHealth();
-      if (!(LOCAL_MODE_ENABLED && mode === 'local')) {
-        try {
-          const res = await apiClient.post<{ accessToken: string; user: AuthUserDto }>(
-            '/auth/refresh'
-          );
-          if (active) {
-            setAccessToken(res.data.accessToken, false);
-            setUser(res.data.user);
-            void refreshSystemCapabilities();
+      void refreshBackendHealth();
+      if (!isLocalMode) {
+        const existing = getAccessToken();
+        if (existing) {
+          try {
+            const res = await apiClient.get<{ data: AuthUserDto }>('/users/me');
+            if (active) {
+              setUser(res.data.data);
+              void refreshSystemCapabilities();
+            }
+          } catch {
+            if (active) {
+              setAccessToken(null, false);
+              setUser(null);
+            }
           }
-        } catch {
-          if (active) {
-            setAccessToken(null, false);
+        } else {
+          // Coalesce cold-boot / StrictMode double-mount refresh to a single HTTP call
+          const refreshed = await refreshSessionSingleFlight(false);
+          if (active && refreshed?.user) {
+            setUser(refreshed.user);
+            void refreshSystemCapabilities();
+          } else if (active && refreshed?.accessToken) {
+            await refreshUser();
+            void refreshSystemCapabilities();
+          } else if (active) {
             setUser(null);
           }
         }

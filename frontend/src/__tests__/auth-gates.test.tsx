@@ -52,8 +52,10 @@ vi.mock('../layouts/AppLayout', () => ({
 }));
 
 import { LOCAL_MODE_ENABLED } from '../app/AuthContext';
-import { OnboardingRouteGate, ProtectedRouteGate } from '../app/App';
+import { ProtectedRouteGate, OnboardingRouteGate } from '../app/App';
 import { AuthPage } from '../pages/AuthPage';
+import axios from 'axios';
+import { refreshSessionSingleFlight, setAccessToken } from '../api/client';
 
 function makeAuthState(overrides: Record<string, unknown> = {}) {
   return {
@@ -214,5 +216,26 @@ describe('Frontend Route Gates, Public Auth Surface & No-Bypass Guarantees', () 
     expect(html).not.toContain('Stage B');
     expect(html).not.toContain('Sample Household');
     expect(html).not.toContain('JTest');
+  });
+
+  it('coalesces concurrent StrictMode session-boot refresh calls into a single HTTP request', async () => {
+    setAccessToken(null, false);
+    const postSpy = vi.spyOn(axios, 'post').mockResolvedValueOnce({
+      data: {
+        accessToken: 'rotated-jwt-1',
+        user: BASE_USER,
+      },
+    } as never);
+
+    const [r1, r2] = await Promise.all([
+      refreshSessionSingleFlight(false),
+      refreshSessionSingleFlight(false),
+    ]);
+
+    expect(postSpy).toHaveBeenCalledTimes(1);
+    expect(r1?.accessToken).toBe('rotated-jwt-1');
+    expect(r2?.accessToken).toBe('rotated-jwt-1');
+    postSpy.mockRestore();
+    setAccessToken(null, false);
   });
 });

@@ -15,6 +15,7 @@ import {
   WorkspaceMembershipModel,
 } from '../models/index.js';
 import { LocalDiskStorageProvider } from '../providers/storage/StorageProvider.js';
+import { OfficialGoogleTokenVerifier } from '../providers/auth/GoogleOAuthProvider.js';
 import { OpenAiLlmProvider } from '../providers/llm/LlmProvider.js';
 import type { MailDispatchResult, MailMessageInput, MailProvider } from '../providers/mail/MailProvider.js';
 import { sha256Hex } from '../utils/crypto.js';
@@ -58,6 +59,7 @@ describe('LIFTO Stage B Backend Integration (Real MongoDB + Express + Multer + J
       storage: new LocalDiskStorageProvider(storageDir),
       mail: mailSpy,
       llm: new OpenAiLlmProvider({ apiKey: '' }),
+      googleVerifier: new OfficialGoogleTokenVerifier(''),
     });
   });
 

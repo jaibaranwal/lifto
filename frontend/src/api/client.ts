@@ -1,10 +1,11 @@
 import axios, { AxiosError, type InternalAxiosRequestConfig } from 'axios';
+import type { AuthUserDto } from '@lifto/shared';
 
 export const API_BASE_URL =
   import.meta.env.VITE_API_URL || 'http://localhost:4000/api/v1';
 
 let inMemoryAccessToken: string | null = null;
-let refreshPromise: Promise<string | null> | null = null;
+let refreshPromise: Promise<{ accessToken: string; user?: AuthUserDto } | null> | null = null;
 
 const authChannel =
   typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('lifto-auth') : null;
@@ -58,10 +59,12 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   return config;
 });
 
-async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+export async function refreshSessionSingleFlight(
+  broadcastOnSuccess = true
+): Promise<{ accessToken: string; user?: AuthUserDto } | null> {
   if (!refreshPromise) {
     refreshPromise = axios
-      .post<{ accessToken: string }>(
+      .post<{ accessToken: string; user?: AuthUserDto }>(
         `${API_BASE_URL}/auth/refresh`,
         {},
         {
@@ -70,11 +73,11 @@ async function refreshAccessTokenSingleFlight(): Promise<string | null> {
         }
       )
       .then((res) => {
-        setAccessToken(res.data.accessToken, true);
-        return res.data.accessToken;
+        setAccessToken(res.data.accessToken, broadcastOnSuccess);
+        return res.data;
       })
       .catch(() => {
-        setAccessToken(null, true);
+        setAccessToken(null, broadcastOnSuccess);
         return null;
       })
       .finally(() => {
@@ -97,9 +100,9 @@ apiClient.interceptors.response.use(
       !original.url?.includes('/auth/refresh')
     ) {
       original._retry = true;
-      const newToken = await refreshAccessTokenSingleFlight();
-      if (newToken) {
-        original.headers.Authorization = `Bearer ${newToken}`;
+      const refreshed = await refreshSessionSingleFlight(true);
+      if (refreshed?.accessToken) {
+        original.headers.Authorization = `Bearer ${refreshed.accessToken}`;
         return apiClient(original);
       }
     }
