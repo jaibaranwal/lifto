@@ -183,7 +183,7 @@ export function HouseholdPage() {
             Cloud Sign-In Required
           </div>
           <p className="text-sm text-slate-600 dark:text-slate-400">
-            Multi-member invitations, role enforcement (`Owner / Admin / Editor / Viewer`), private-asset isolation, and email reminders run on the Stage B cloud backend.
+            Multi-member invitations, role enforcement (`Owner / Admin / Editor / Viewer`), private-asset isolation, and reminders require an active cloud account.
           </p>
           <Link to="/auth" className="inline-block">
             <Button>Sign In / Create Cloud Account</Button>

@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { PropertyRecord, WorkspaceRecord } from '@lifto/shared';
-import { useAuth } from './AuthContext';
+import { LOCAL_MODE_ENABLED, useAuth } from './AuthContext';
 import { cloudStore } from '../data/cloud/CloudRepository';
 import { localStore } from '../data/local/LocalRepository';
 import { setStoreMode } from '../data/store';
@@ -30,10 +30,11 @@ function storageKeyForMode(mode: 'local' | 'cloud', userId?: string): string {
 
 export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
-  const { mode, user, authLoading } = useAuth();
-  setStoreMode(mode);
+  const { mode, user, isAuthenticated, authLoading } = useAuth();
+  const effectiveMode = LOCAL_MODE_ENABLED && mode === 'local' ? 'local' : 'cloud';
+  setStoreMode(effectiveMode);
 
-  const storageKey = storageKeyForMode(mode, user?.id);
+  const storageKey = storageKeyForMode(effectiveMode, user?.id);
   const [activeId, setActiveId] = useState<string>(() => {
     return (typeof localStorage !== 'undefined' && localStorage.getItem(storageKey)) || '';
   });
@@ -41,44 +42,49 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [includePrivate, setIncludePrivate] = useState<boolean>(true);
 
   useEffect(() => {
-    setStoreMode(mode);
+    setStoreMode(effectiveMode);
     const nextStored =
       (typeof localStorage !== 'undefined' && localStorage.getItem(storageKey)) || '';
     setActiveId(nextStored);
     setSelectedPropertyId('all');
     queryClient.removeQueries();
-  }, [mode, user?.id, storageKey, queryClient]);
+  }, [effectiveMode, user?.id, storageKey, queryClient]);
+
+  const canQueryWorkspaces =
+    !authLoading &&
+    (effectiveMode === 'local'
+      ? LOCAL_MODE_ENABLED
+      : Boolean(isAuthenticated && user?.emailVerified));
 
   const workspacesQuery = useQuery({
-    queryKey: ['workspaces', mode, user?.id ?? 'local'],
-    enabled: !authLoading,
+    queryKey: ['workspaces', effectiveMode, user?.id ?? 'anon'],
+    enabled: canQueryWorkspaces,
     queryFn: async () => {
-      const store = mode === 'cloud' ? cloudStore : localStore;
-      const list = await store.listWorkspaces();
-      if (list.length === 0) {
-        const created = await store.ensureDefaultWorkspace();
-        return [created];
+      if (effectiveMode === 'local') {
+        const list = await localStore.listWorkspaces();
+        return list.length > 0 ? list : [await localStore.ensureDefaultWorkspace()];
       }
-      return list;
+      return cloudStore.listWorkspaces();
     },
   });
 
-  // Never emit a stale workspace UUID belonging to a previous mode while new workspaces are loading
-  const workspaces = workspacesQuery.isFetched ? (workspacesQuery.data ?? []) : [];
+  const workspaces =
+    canQueryWorkspaces && workspacesQuery.isFetched ? (workspacesQuery.data ?? []) : [];
   const activeWorkspace =
     workspaces.find((w) => w.clientId === activeId) ?? workspaces[0] ?? null;
   const activeWorkspaceId = activeWorkspace?.clientId ?? '';
 
   useEffect(() => {
-    if (activeWorkspaceId) {
+    if (activeWorkspaceId && canQueryWorkspaces) {
       localStorage.setItem(storageKey, activeWorkspaceId);
     }
-  }, [activeWorkspaceId, storageKey]);
+  }, [activeWorkspaceId, storageKey, canQueryWorkspaces]);
 
   const propertiesQuery = useQuery({
-    queryKey: ['properties', mode, activeWorkspaceId],
-    enabled: Boolean(activeWorkspaceId) && !authLoading && workspacesQuery.isFetched,
-    queryFn: () => (mode === 'cloud' ? cloudStore : localStore).listProperties(activeWorkspaceId),
+    queryKey: ['properties', effectiveMode, activeWorkspaceId],
+    enabled: Boolean(activeWorkspaceId) && canQueryWorkspaces && workspacesQuery.isFetched,
+    queryFn: () =>
+      (effectiveMode === 'cloud' ? cloudStore : localStore).listProperties(activeWorkspaceId),
   });
 
   const setActiveWorkspaceId = (id: string) => {
@@ -102,7 +108,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         setSelectedPropertyId,
         includePrivate,
         setIncludePrivate,
-        isLoading: workspacesQuery.isLoading || authLoading,
+        isLoading: canQueryWorkspaces ? workspacesQuery.isLoading || authLoading : authLoading,
         refreshWorkspaceData,
       }}
     >

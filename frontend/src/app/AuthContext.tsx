@@ -7,9 +7,17 @@ import {
   subscribeAuthBroadcast,
 } from '../api/client';
 
+export const LOCAL_MODE_ENABLED = Boolean(
+  import.meta.env.DEV && import.meta.env.VITE_ENABLE_LOCAL_MODE === 'true'
+);
+
 export interface BackendHealthStatus {
   reachable: boolean;
   databaseConnected: boolean;
+  googleSignInEnabled?: boolean;
+  googleClientId?: string | null;
+  aiEnabled?: boolean;
+  aiProvider?: string | null;
   storageBackend?: 'filebase' | 'r2' | 's3' | 'local-disk';
   filebaseConfigured?: boolean;
   r2Configured?: boolean;
@@ -34,16 +42,34 @@ export interface BackendHealthStatus {
   webPushConfigured?: boolean;
 }
 
+export interface OnboardingPayload {
+  workspaceName: string;
+  workspaceType: 'personal' | 'household';
+  currency: string;
+  locale: string;
+  timezone: string;
+}
+
 interface AuthContextValue {
   user: AuthUserDto | null;
   isAuthenticated: boolean;
   mode: 'local' | 'cloud';
+  localModeEnabled: boolean;
   setMode: (mode: 'local' | 'cloud') => void;
   backendHealth: BackendHealthStatus;
   refreshBackendHealth: () => Promise<void>;
+  refreshSystemCapabilities: () => Promise<void>;
   authLoading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (name: string, email: string, password: string) => Promise<{ emailDelivered: boolean; provider: string }>;
+  loginWithGoogle: (credential: string) => Promise<{ isNewUser: boolean }>;
+  register: (
+    name: string,
+    email: string,
+    password: string
+  ) => Promise<{ emailDelivered: boolean; provider: string; devVerificationToken?: string }>;
+  completeOnboarding: (payload: OnboardingPayload) => Promise<void>;
+  linkGoogle: (credential: string) => Promise<void>;
+  unlinkGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -53,10 +79,14 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUserDto | null>(null);
   const [mode, setModeState] = useState<'local' | 'cloud'>(() => {
-    return (typeof localStorage !== 'undefined' &&
-      localStorage.getItem('lifto.mode') === 'cloud')
-      ? 'cloud'
-      : 'local';
+    if (
+      LOCAL_MODE_ENABLED &&
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem('lifto.mode') === 'local'
+    ) {
+      return 'local';
+    }
+    return 'cloud';
   });
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
@@ -65,34 +95,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
 
   const setMode = (next: 'local' | 'cloud') => {
-    setModeState(next);
+    const resolved = next === 'local' && !LOCAL_MODE_ENABLED ? 'cloud' : next;
+    setModeState(resolved);
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('lifto.mode', next);
+      localStorage.setItem('lifto.mode', resolved);
+    }
+  };
+
+  const refreshSystemCapabilities = async () => {
+    try {
+      const res = await apiClient.get<{
+        databaseConnected: boolean;
+        storageBackend: 'filebase' | 'r2' | 's3' | 'local-disk';
+        filebaseConfigured: boolean;
+        r2Configured: boolean;
+        r2Status: string;
+        storageUsage: BackendHealthStatus['storageUsage'];
+        googleSignInEnabled: boolean;
+        aiConfigured: boolean;
+        aiProvider: string | null;
+        azureOcrConfigured: boolean;
+        emailConfigured: boolean;
+        webPushConfigured: boolean;
+      }>('/system/capabilities', { timeout: 3000 });
+      setBackendHealth((prev) => ({
+        ...prev,
+        reachable: true,
+        ...res.data,
+        aiEnabled: res.data.aiConfigured,
+        openaiConfigured: res.data.aiProvider === 'openai',
+      }));
+    } catch {
+      // Ignore if unauthenticated
     }
   };
 
   const refreshBackendHealth = async () => {
     try {
-      const res = await apiClient.get<{
-        database: { connected: boolean };
-        integrations: {
-          storageBackend: 'filebase' | 'r2' | 's3' | 'local-disk';
-          filebaseConfigured?: boolean;
-          r2Configured: boolean;
-          r2Status?: string;
-          storageUsage?: BackendHealthStatus['storageUsage'];
-          openaiConfigured: boolean;
-          openaiModel: string;
-          azureOcrConfigured: boolean;
-          emailConfigured: boolean;
-          webPushConfigured: boolean;
-        };
-      }>('/health', { timeout: 3000 });
-      setBackendHealth({
+      const [healthRes, googleRes] = await Promise.all([
+        apiClient.get<{
+          database: { connected: boolean };
+          capabilities?: {
+            googleSignInEnabled?: boolean;
+            aiEnabled?: boolean;
+          };
+        }>('/health', { timeout: 3000 }),
+        apiClient
+          .get<{ enabled: boolean; clientId: string | null }>('/auth/google/config', {
+            timeout: 3000,
+          })
+          .catch(() => ({ data: { enabled: false, clientId: null } })),
+      ]);
+      setBackendHealth((prev) => ({
+        ...prev,
         reachable: true,
-        databaseConnected: Boolean(res.data.database?.connected),
-        ...res.data.integrations,
-      });
+        databaseConnected: Boolean(healthRes.data.database?.connected),
+        googleSignInEnabled: Boolean(
+          googleRes.data.enabled || healthRes.data.capabilities?.googleSignInEnabled
+        ),
+        googleClientId: googleRes.data.clientId,
+        aiEnabled: Boolean(healthRes.data.capabilities?.aiEnabled),
+      }));
     } catch {
       setBackendHealth({ reachable: false, databaseConnected: false });
     }
@@ -112,8 +175,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     async function boot() {
       await refreshBackendHealth();
-      // Attempt silent cookie refresh only if user previously used cloud mode
-      if (mode === 'cloud') {
+      if (!(LOCAL_MODE_ENABLED && mode === 'local')) {
         try {
           const res = await apiClient.post<{ accessToken: string; user: AuthUserDto }>(
             '/auth/refresh'
@@ -121,12 +183,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (active) {
             setAccessToken(res.data.accessToken, false);
             setUser(res.data.user);
+            void refreshSystemCapabilities();
           }
         } catch {
           if (active) {
             setAccessToken(null, false);
             setUser(null);
-            setMode('local');
           }
         }
       }
@@ -137,7 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const unsub = subscribeAuthBroadcast((evt) => {
       if (evt.type === 'LOGGED_OUT') {
         setUser(null);
-        setMode('local');
+        setAccessToken(null, false);
       } else if (evt.type === 'TOKEN_UPDATED') {
         void refreshUser();
       }
@@ -158,8 +220,26 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setAccessToken(res.data.accessToken, true);
       setUser(res.data.user);
       setMode('cloud');
+      void refreshSystemCapabilities();
     } catch (err) {
       throw new Error(getApiErrorMessage(err, 'Login failed'));
+    }
+  };
+
+  const loginWithGoogle = async (credential: string) => {
+    try {
+      const res = await apiClient.post<{
+        user: AuthUserDto;
+        accessToken: string;
+        isNewUser: boolean;
+      }>('/auth/google', { credential });
+      setAccessToken(res.data.accessToken, true);
+      setUser(res.data.user);
+      setMode('cloud');
+      void refreshSystemCapabilities();
+      return { isNewUser: Boolean(res.data.isNewUser) };
+    } catch (err) {
+      throw new Error(getApiErrorMessage(err, 'Google Sign-In failed'));
     }
   };
 
@@ -169,16 +249,46 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user: AuthUserDto;
         accessToken: string;
         emailDispatch: { delivered: boolean; provider: string };
+        devVerificationToken?: string;
       }>('/auth/register', { name, email, password });
       setAccessToken(res.data.accessToken, true);
       setUser(res.data.user);
       setMode('cloud');
+      void refreshSystemCapabilities();
       return {
         emailDelivered: res.data.emailDispatch.delivered,
         provider: res.data.emailDispatch.provider,
+        devVerificationToken: res.data.devVerificationToken,
       };
     } catch (err) {
       throw new Error(getApiErrorMessage(err, 'Registration failed'));
+    }
+  };
+
+  const completeOnboarding = async (payload: OnboardingPayload) => {
+    try {
+      const res = await apiClient.post<{ user: AuthUserDto }>('/auth/onboarding', payload);
+      setUser(res.data.user);
+    } catch (err) {
+      throw new Error(getApiErrorMessage(err, 'Could not save onboarding settings'));
+    }
+  };
+
+  const linkGoogle = async (credential: string) => {
+    try {
+      const res = await apiClient.post<{ data: AuthUserDto }>('/auth/google/link', { credential });
+      setUser(res.data.data);
+    } catch (err) {
+      throw new Error(getApiErrorMessage(err, 'Could not link Google account'));
+    }
+  };
+
+  const unlinkGoogle = async () => {
+    try {
+      const res = await apiClient.delete<{ data: AuthUserDto }>('/auth/google/link');
+      setUser(res.data.data);
+    } catch (err) {
+      throw new Error(getApiErrorMessage(err, 'Could not unlink Google account'));
     }
   };
 
@@ -190,7 +300,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
     setAccessToken(null, true);
     setUser(null);
-    setMode('local');
   };
 
   return (
@@ -198,13 +307,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       value={{
         user,
         isAuthenticated: Boolean(user),
-        mode: user ? mode : 'local',
+        mode: LOCAL_MODE_ENABLED ? mode : 'cloud',
+        localModeEnabled: LOCAL_MODE_ENABLED,
         setMode,
         backendHealth,
         refreshBackendHealth,
+        refreshSystemCapabilities,
         authLoading,
         login,
+        loginWithGoogle,
         register,
+        completeOnboarding,
+        linkGoogle,
+        unlinkGoogle,
         logout,
         refreshUser,
       }}

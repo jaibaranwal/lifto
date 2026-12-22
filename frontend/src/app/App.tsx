@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { AuthProvider } from './AuthContext';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider, useAuth } from './AuthContext';
 import { ThemeProvider } from './ThemeContext';
 import { ToastProvider } from './ToastContext';
 import { WorkspaceProvider } from './WorkspaceContext';
@@ -23,6 +23,7 @@ import { SettingsPage } from '../pages/SettingsPage';
 import { AuthPage } from '../pages/AuthPage';
 import { AssistantPage } from '../pages/AssistantPage';
 import { HouseholdPage } from '../pages/HouseholdPage';
+import { OnboardingPage } from '../pages/OnboardingPage';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -33,6 +34,70 @@ const queryClient = new QueryClient({
   },
 });
 
+export function ProtectedRouteGate() {
+  const { isAuthenticated, user, authLoading, mode, localModeEnabled } = useAuth();
+  const location = useLocation();
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F8FA] text-slate-700 dark:bg-[#0B0F17] dark:text-slate-300">
+        <div className="text-center">
+          <div className="mx-auto mb-3 h-7 w-7 animate-spin rounded-full border-2 border-brand-700 border-t-transparent" />
+          <p className="text-sm font-medium">Restoring your LIFTO session…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (localModeEnabled && mode === 'local') {
+    return <AppLayout />;
+  }
+
+  if (!isAuthenticated || !user) {
+    const requested = `${location.pathname}${location.search}`;
+    return (
+      <Navigate
+        to={`/auth?redirect=${encodeURIComponent(requested)}`}
+        state={{ from: location }}
+        replace
+      />
+    );
+  }
+
+  if (!user.emailVerified) {
+    return <AuthPage verificationGateOnly />;
+  }
+
+  if (!user.onboardingCompleted && location.pathname !== '/onboarding') {
+    return <Navigate to="/onboarding" replace />;
+  }
+
+  return <AppLayout />;
+}
+
+export function OnboardingRouteGate() {
+  const { isAuthenticated, user, authLoading } = useAuth();
+  const location = useLocation();
+
+  if (authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F7F8FA] text-slate-700 dark:bg-[#0B0F17] dark:text-slate-300">
+        <p className="text-sm font-medium">Loading LIFTO…</p>
+      </div>
+    );
+  }
+  if (!isAuthenticated || !user) {
+    return <Navigate to="/auth" state={{ from: location }} replace />;
+  }
+  if (!user.emailVerified) {
+    return <AuthPage verificationGateOnly />;
+  }
+  if (user.onboardingCompleted) {
+    return <Navigate to="/" replace />;
+  }
+  return <OnboardingPage />;
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -42,7 +107,13 @@ export function App() {
             <WorkspaceProvider>
               <BrowserRouter>
                 <Routes>
-                  <Route element={<AppLayout />}>
+                  {/* Public Authentication Routes (outside AppLayout) */}
+                  <Route path="/auth" element={<AuthPage />} />
+                  <Route path="/auth/google/callback" element={<AuthPage />} />
+                  <Route path="/onboarding" element={<OnboardingRouteGate />} />
+
+                  {/* Protected Application Routes */}
+                  <Route element={<ProtectedRouteGate />}>
                     <Route index element={<DashboardPage />} />
                     <Route path="assets" element={<AssetsPage />} />
                     <Route path="assets/new" element={<AddAssetPage />} />
@@ -59,7 +130,6 @@ export function App() {
                     <Route path="reports" element={<ReportsPage />} />
                     <Route path="assistant" element={<AssistantPage />} />
                     <Route path="household" element={<HouseholdPage />} />
-                    <Route path="auth" element={<AuthPage />} />
                     <Route path="settings" element={<SettingsPage />} />
                     <Route path="*" element={<Navigate to="/" replace />} />
                   </Route>

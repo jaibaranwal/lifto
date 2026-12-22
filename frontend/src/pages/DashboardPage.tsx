@@ -10,7 +10,6 @@ import {
   Receipt,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Wrench,
 } from 'lucide-react';
 import {
@@ -21,11 +20,7 @@ import {
   TERMINAL_LIFECYCLE_STATES,
 } from '@lifto/shared';
 import { useWorkspace } from '../app/WorkspaceContext';
-import { useToast } from '../app/ToastContext';
-import { localStore } from '../data/local/LocalRepository';
 import { dataStore } from '../data/store';
-import { useAuth } from '../app/AuthContext';
-import { loadSampleHousehold } from '../data/local/sampleData';
 import { AssetCard } from '../features/assets/AssetCard';
 import { Button, Card, EmptyState, HealthBadge, PageHeader } from '../components/ui/Primitives';
 
@@ -36,10 +31,7 @@ export function DashboardPage() {
     properties,
     selectedPropertyId,
     includePrivate,
-    refreshWorkspaceData,
   } = useWorkspace();
-  const { pushToast } = useToast();
-  const { mode } = useAuth();
 
   const assetsQuery = useQuery({
     queryKey: ['assets-health', activeWorkspaceId, includePrivate],
@@ -128,28 +120,17 @@ export function DashboardPage() {
   const propertyMap = new Map(properties.map((p) => [p.clientId, p]));
   const locationMap = new Map((locationsQuery.data ?? []).map((l) => [l.clientId, l]));
 
-  const handleLoadSample = async () => {
-    if (mode === 'cloud') {
-      pushToast('info', 'Switch to Local-First Mode in Settings or add real items in Cloud Mode.');
-      return;
-    }
-    if (!activeWorkspaceId) return;
-    await loadSampleHousehold(localStore, activeWorkspaceId);
-    await refreshWorkspaceData();
-    pushToast('success', 'Loaded clearly labelled sample household records.');
-  };
-
   if (!assetsQuery.isLoading && allItems.length === 0 && properties.length === 0) {
     return (
       <div>
         <PageHeader
           title={`Welcome to ${activeWorkspace?.name ?? 'LIFTO'}`}
-          subtitle="Start from an invoice or receipt, organise by home and room, and track every warranty and service log privately on your device."
+          subtitle="Organise belongings by property and room, preserve original invoices, and track every warranty and maintenance schedule."
         />
         <EmptyState
           icon={Package}
           title="Your ownership ledger is empty"
-          description="Add your first asset from a photo, PDF invoice, or manual entry. You can also load clearly fictional sample records to explore the workflow."
+          description="Add your first asset from an invoice, receipt photo, or manual entry, or set up a home property first."
           action={
             <div className="flex flex-wrap justify-center gap-3">
               <Link to="/assets/new">
@@ -158,10 +139,12 @@ export function DashboardPage() {
                   Add First Asset
                 </Button>
               </Link>
-              <Button variant="secondary" onClick={handleLoadSample}>
-                <Sparkles className="h-4 w-4" />
-                Load Fictional Sample Household
-              </Button>
+              <Link to="/properties">
+                <Button variant="secondary">
+                  <Building2 className="h-4 w-4" />
+                  Add Property
+                </Button>
+              </Link>
             </div>
           }
         />

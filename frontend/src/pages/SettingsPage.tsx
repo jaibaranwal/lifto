@@ -10,7 +10,7 @@ import {
   Lock,
   Moon,
   Plus,
-  Sparkles,
+  Shield,
   Sun,
   Trash2,
   Upload,
@@ -21,9 +21,9 @@ import { useAuth } from '../app/AuthContext';
 import { useTheme } from '../app/ThemeContext';
 import { useToast } from '../app/ToastContext';
 import { useWorkspace } from '../app/WorkspaceContext';
+import { GoogleSignInButton } from '../components/GoogleSignInButton';
 import { cloudStore } from '../data/cloud/CloudRepository';
 import { localStore } from '../data/local/LocalRepository';
-import { loadSampleHousehold } from '../data/local/sampleData';
 import { dataStore } from '../data/store';
 import { exportWorkspaceZip, restoreWorkspaceZip, type RestoreSummary } from '../lib/backupZip';
 import {
@@ -46,7 +46,16 @@ const COMMON_TIMEZONES = Array.from(
 );
 
 export function SettingsPage() {
-  const { mode, isAuthenticated, backendHealth } = useAuth();
+  const {
+    mode,
+    user,
+    isAuthenticated,
+    localModeEnabled,
+    backendHealth,
+    linkGoogle,
+    unlinkGoogle,
+    logout,
+  } = useAuth();
   const { theme, setTheme } = useTheme();
   const { pushToast } = useToast();
   const {
@@ -75,15 +84,22 @@ export function SettingsPage() {
   const [newWsType, setNewWsType] = useState<'personal' | 'household'>('household');
   const [newWsCurrency, setNewWsCurrency] = useState('INR');
 
-  // Backup / Restore / Danger zone
+  // Backup / Restore / Account Security
   const [exporting, setExporting] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [restoreSummary, setRestoreSummary] = useState<RestoreSummary | null>(null);
-  const [loadingSample, setLoadingSample] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [migrationStatus, setMigrationStatus] = useState<string | null>(null);
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [clearConfirmText, setClearConfirmText] = useState('');
+
+  // Account Password / Delete state
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     if (!activeWorkspace) return;
@@ -99,6 +115,19 @@ export function SettingsPage() {
   const storageQuery = useQuery({
     queryKey: ['storage-status', activeWorkspaceId],
     queryFn: getBrowserStorageStatus,
+  });
+
+  const localRecordsQuery = useQuery({
+    queryKey: ['local-legacy-records'],
+    queryFn: async () => {
+      const list = await localStore.listWorkspaces();
+      let assetCount = 0;
+      for (const w of list) {
+        const assets = await localStore.listAssetsWithHealth(w.clientId, { includePrivate: true });
+        assetCount += assets.length;
+      }
+      return { workspaceCount: list.length, assetCount };
+    },
   });
 
   const handleSaveWorkspace = async (e: React.FormEvent) => {
@@ -200,7 +229,7 @@ export function SettingsPage() {
   const handleMigrateLocalToCloud = async () => {
     if (mode !== 'cloud' || !isAuthenticated || !activeWorkspaceId) return;
     setMigrating(true);
-    setMigrationStatus('Inspecting local Stage A workspaces…');
+    setMigrationStatus('Inspecting browser-local workspaces…');
     try {
       const localWorkspaces = await localStore.listWorkspaces();
       if (localWorkspaces.length === 0) {
@@ -263,9 +292,9 @@ export function SettingsPage() {
       }
 
       await refreshWorkspaceData();
-      const summaryMsg = `Migration complete: ${totalCreated} created, ${totalSkipped} skipped (idempotent), ${totalDocsUploaded} files verified via SHA-256. Local Stage A data kept intact.`;
+      const summaryMsg = `Import complete: ${totalCreated} created, ${totalSkipped} skipped (already present), ${totalDocsUploaded} files verified via SHA-256.`;
       setMigrationStatus(summaryMsg);
-      pushToast('success', 'Stage A to Cloud migration finished.');
+      pushToast('success', 'Browser data imported into your workspace.');
     } catch (err) {
       const msg = getApiErrorMessage(err, 'Cloud migration failed');
       setMigrationStatus(`Migration paused with error (safe to retry): ${msg}`);
@@ -298,18 +327,40 @@ export function SettingsPage() {
     }
   };
 
-  const handleLoadSample = async () => {
-    if (!activeWorkspaceId) return;
-    setLoadingSample(true);
+  const handleUpdatePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPassword(true);
     try {
-      await loadSampleHousehold(localStore, activeWorkspaceId);
-      await refreshWorkspaceData();
-      await storageQuery.refetch();
-      pushToast('success', 'Loaded fictional sample household items into this workspace.');
+      await apiClient.patch('/users/me/password', {
+        ...(user?.hasPassword ? { currentPassword } : {}),
+        newPassword,
+      });
+      setCurrentPassword('');
+      setNewPassword('');
+      pushToast('success', 'Password updated. Sign in again to continue.');
+      await logout();
     } catch (err) {
-      pushToast('error', err instanceof Error ? err.message : 'Failed to load sample data');
+      pushToast('error', getApiErrorMessage(err, 'Failed to update password'));
     } finally {
-      setLoadingSample(false);
+      setSavingPassword(false);
+    }
+  };
+
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setDeletingAccount(true);
+    try {
+      await apiClient.delete('/users/me', {
+        data: user?.hasPassword
+          ? { password: deletePassword }
+          : { confirmDelete: deleteConfirmText },
+      });
+      pushToast('info', 'Account deleted.');
+      await logout();
+    } catch (err) {
+      pushToast('error', getApiErrorMessage(err, 'Could not delete account'));
+    } finally {
+      setDeletingAccount(false);
     }
   };
 
@@ -571,133 +622,188 @@ export function SettingsPage() {
         )}
       </Card>
 
-      {/* Local Storage & Quota */}
-      <Card className="p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
-              <HardDrive className="h-4 w-4 text-brand-700 dark:text-blue-400" />
-              Local Browser Storage (IndexedDB)
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Stage A stores structured records and document Blobs locally on your device. Browser storage is not encrypted and can be cleared by browser eviction policies (such as Safari/WebKit 7-day ITP eviction when unpersisted). Always keep ZIP backups.
-            </p>
-          </div>
-          {st?.persisted !== true && (
-            <Button size="sm" variant="secondary" onClick={handleRequestPersistence}>
-              Request Persistent Storage
-            </Button>
-          )}
-        </div>
-
-        {st?.supported ? (
-          <div className="mt-4 space-y-2">
-            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-400">
-              <span>
-                Used: {formatBytes(st.usageBytes)} / {formatBytes(st.quotaBytes)} ({st.usagePercent}%)
-              </span>
-              <span>
-                Persistence:{' '}
-                {st.persisted === true
-                  ? 'Granted'
-                  : st.persisted === false
-                  ? 'Best-effort (not persisted)'
-                  : 'Unknown'}
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-              <div
-                className={`h-full rounded-full ${
-                  st.nearQuota ? 'bg-red-600' : 'bg-brand-700 dark:bg-blue-500'
-                }`}
-                style={{ width: `${Math.min(Math.max(st.usagePercent, 2), 100)}%` }}
-              />
-            </div>
-          </div>
-        ) : (
-          <p className="mt-3 text-xs text-slate-500">Storage quota estimate unavailable in this browser.</p>
-        )}
-      </Card>
-
-      {/* Sample Fixture & Danger Zone */}
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card className="p-5">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
-            <Sparkles className="h-4 w-4 text-brand-700 dark:text-blue-400" />
-            Fictional Sample Household
-          </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Populate clearly fictional household records (apartment, air purifier, refrigerator, invoice, warranty, maintenance plan) into the active workspace to explore LIFTO quickly.
-          </p>
-          <div className="mt-4">
-            <Button variant="secondary" onClick={handleLoadSample} disabled={loadingSample}>
-              {loadingSample ? 'Loading...' : 'Load Sample Household'}
-            </Button>
-          </div>
-        </Card>
-
-        <Card className="border-red-200 p-5 dark:border-red-900/50">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-red-700 dark:text-red-400">
-            <Trash2 className="h-4 w-4" />
-            Clear All Local Data
-          </h2>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            Permanently erases all local workspaces, assets, purchases, documents, and service records from this browser. Export a ZIP backup first.
-          </p>
-          <div className="mt-4">
-            <Button variant="danger" onClick={() => setClearModalOpen(true)}>
-              Clear Local Data
-            </Button>
-          </div>
-        </Card>
-      </div>
-
-      {/* Cloud Mode & Resumable Migration */}
-      <Card className="bg-slate-50 p-5 dark:bg-[#0F141F]">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <Database className="mt-0.5 h-5 w-5 shrink-0 text-slate-500" />
+      {/* Account Security & Connected Sign-In */}
+      {isAuthenticated && user && (
+        <Card className="space-y-5 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                {mode === 'cloud' && isAuthenticated
-                  ? 'Stage B Cloud Sync Active'
-                  : 'Stage A Local-First Mode (Active)'}
+              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+                <Shield className="h-4 w-4 text-brand-700 dark:text-blue-400" />
+                Account &amp; Security
               </h2>
-              <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-                {mode === 'cloud' && isAuthenticated
-                  ? `Connected to Express API · Database: ${
-                      backendHealth.databaseConnected ? 'Connected' : 'Checking'
-                    } · Storage: ${backendHealth.storageBackend ?? 'local-disk'} (Filebase: ${
-                      backendHealth.filebaseConfigured ? 'Active' : 'Local Fallback'
-                    } · R2: Skipped [₹0 policy]) · GPT API: ${
-                      backendHealth.openaiConfigured ? 'Configured' : 'Unconfigured'
-                    }.`
-                  : 'Currently operating privately in IndexedDB. Sign in via Account (/auth) to enable MongoDB cloud sync, household collaboration, and GPT Assistant.'}
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Signed in as <strong>{user.name}</strong> ({user.email}) · Sign-in methods:{' '}
+                {user.authProviders.join(', ')}
               </p>
-              {backendHealth.storageUsage && backendHealth.storageUsage.warnings.length > 0 && (
-                <p className="mt-2 rounded-control border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-                  {backendHealth.storageUsage.warnings.join(' ')}
-                </p>
+            </div>
+            {user.authProviders.includes('google') ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={!user.hasPassword}
+                onClick={async () => {
+                  try {
+                    await unlinkGoogle();
+                    pushToast('success', 'Unlinked Google Sign-In.');
+                  } catch (err) {
+                    pushToast('error', err instanceof Error ? err.message : 'Failed to unlink Google');
+                  }
+                }}
+              >
+                {user.hasPassword ? 'Unlink Google' : 'Set Password Before Unlinking Google'}
+              </Button>
+            ) : (
+              <div className="max-w-[260px]">
+                <GoogleSignInButton
+                  enabled={backendHealth.googleSignInEnabled}
+                  clientId={backendHealth.googleClientId}
+                  labelText="continue_with"
+                  onCredential={async (cred) => {
+                    try {
+                      await linkGoogle(cred);
+                      pushToast('success', 'Linked Google account.');
+                    } catch (err) {
+                      pushToast('error', err instanceof Error ? err.message : 'Could not link Google');
+                    }
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div className="grid gap-6 border-t border-slate-200 pt-4 dark:border-slate-800 lg:grid-cols-2">
+            <form onSubmit={handleUpdatePassword} className="space-y-3">
+              <div className="text-sm font-medium">
+                {user.hasPassword ? 'Change Password' : 'Set Account Password'}
+              </div>
+              {user.hasPassword && (
+                <Field label="Current Password">
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className={inputCls}
+                    required
+                  />
+                </Field>
               )}
-              {migrationStatus && (
-                <p className="mt-2 rounded-control border border-slate-200 bg-white p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                  {migrationStatus}
-                </p>
+              <Field label="New Password" hint="Minimum 10 characters">
+                <input
+                  type="password"
+                  minLength={10}
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  className={inputCls}
+                  required
+                />
+              </Field>
+              <Button size="sm" type="submit" disabled={savingPassword}>
+                {savingPassword ? 'Updating…' : user.hasPassword ? 'Update Password' : 'Set Password'}
+              </Button>
+            </form>
+
+            <form onSubmit={handleDeleteAccount} className="space-y-3">
+              <div className="text-sm font-medium text-red-700 dark:text-red-400">
+                Delete Account
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Permanently deletes your account. Shared households with other members require ownership transfer first.
+              </p>
+              {user.hasPassword ? (
+                <Field label="Confirm Password">
+                  <input
+                    type="password"
+                    value={deletePassword}
+                    onChange={(e) => setDeletePassword(e.target.value)}
+                    className={inputCls}
+                    required
+                  />
+                </Field>
+              ) : (
+                <Field label='Type "DELETE" to confirm'>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="DELETE"
+                    className={inputCls}
+                    required
+                  />
+                </Field>
               )}
+              <Button size="sm" variant="danger" type="submit" disabled={deletingAccount}>
+                <Trash2 className="h-3.5 w-3.5" />
+                {deletingAccount ? 'Deleting…' : 'Delete My Account'}
+              </Button>
+            </form>
+          </div>
+        </Card>
+      )}
+
+      {/* Browser Cache & Legacy Import (only shown when local mode opted-in or legacy browser records exist) */}
+      {(localModeEnabled || (localRecordsQuery.data?.assetCount ?? 0) > 0) && (
+        <Card className="space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+                <HardDrive className="h-4 w-4 text-brand-700 dark:text-blue-400" />
+                Device Browser Storage
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Detected {localRecordsQuery.data?.assetCount ?? 0} browser-local record(s) on this device. You can import them into this workspace with duplicate protection or clear browser storage.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {mode === 'cloud' && isAuthenticated && (localRecordsQuery.data?.assetCount ?? 0) > 0 && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={migrating}
+                  onClick={() => void handleMigrateLocalToCloud()}
+                >
+                  <Database className="h-4 w-4" />
+                  {migrating ? 'Importing…' : 'Import Browser Records to Account'}
+                </Button>
+              )}
+              {st?.persisted !== true && (
+                <Button size="sm" variant="secondary" onClick={handleRequestPersistence}>
+                  Request Persistent Storage
+                </Button>
+              )}
+              <Button size="sm" variant="danger" onClick={() => setClearModalOpen(true)}>
+                <Trash2 className="h-4 w-4" />
+                Clear Browser Storage
+              </Button>
             </div>
           </div>
-          {mode === 'cloud' && isAuthenticated && (
-            <Button
-              size="sm"
-              variant="secondary"
-              disabled={migrating}
-              onClick={() => void handleMigrateLocalToCloud()}
-            >
-              {migrating ? 'Migrating…' : 'Migrate Local Stage A Data to Cloud'}
-            </Button>
+
+          {st?.supported && (
+            <div className="space-y-1 text-xs text-slate-600 dark:text-slate-400">
+              <div className="flex items-center justify-between">
+                <span>
+                  Used: {formatBytes(st.usageBytes)} / {formatBytes(st.quotaBytes)} ({st.usagePercent}%)
+                </span>
+                <span>
+                  Persistence: {st.persisted === true ? 'Granted' : 'Best-effort'}
+                </span>
+              </div>
+            </div>
           )}
-        </div>
-      </Card>
+
+          {migrationStatus && (
+            <p className="rounded-control border border-slate-200 bg-slate-50 p-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              {migrationStatus}
+            </p>
+          )}
+        </Card>
+      )}
+
+      {backendHealth.storageUsage && backendHealth.storageUsage.warnings.length > 0 && (
+        <Card className="border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+          <div className="font-semibold">Storage Budget Notice</div>
+          <p className="mt-1">{backendHealth.storageUsage.warnings.join(' ')}</p>
+        </Card>
+      )}
 
       {/* New Workspace Modal */}
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Workspace">

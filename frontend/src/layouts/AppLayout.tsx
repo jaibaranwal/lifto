@@ -4,11 +4,10 @@ import {
   BarChart3,
   Bot,
   Building2,
-  Cloud,
   FileText,
   Home,
-  Laptop,
   LayoutDashboard,
+  LogOut,
   Menu,
   Package,
   Plus,
@@ -47,10 +46,15 @@ export function AppLayout() {
     selectedPropertyId,
     setSelectedPropertyId,
   } = useWorkspace();
-  const { isAuthenticated, user, mode } = useAuth();
+  const { isAuthenticated, user, logout } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState('');
   const navigate = useNavigate();
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/auth', { replace: true });
+  };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -107,24 +111,27 @@ export function AppLayout() {
         </nav>
 
         <div className="border-t border-slate-200 p-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-          <Link
-            to="/auth"
-            className="flex items-center gap-2 rounded-control border border-slate-200 px-2.5 py-2 hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
-          >
-            {mode === 'cloud' && isAuthenticated ? (
-              <Cloud className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <Laptop className="h-4 w-4 shrink-0 text-slate-500" />
-            )}
-            <div className="min-w-0">
+          <div className="flex items-center justify-between gap-2 rounded-control border border-slate-200 px-2.5 py-2 dark:border-slate-700">
+            <Link to="/settings" className="min-w-0 flex-1 hover:underline">
               <div className="truncate font-medium text-slate-800 dark:text-slate-200">
-                {mode === 'cloud' && isAuthenticated ? user?.name : 'Local-First (Stage A)'}
+                {user?.name ?? 'LIFTO Account'}
               </div>
               <div className="truncate text-[11px] text-slate-500">
-                {mode === 'cloud' && isAuthenticated ? 'Cloud Sync Active' : 'Sign in for Cloud Sync'}
+                {user?.email ?? 'Workspace Member'}
               </div>
-            </div>
-          </Link>
+            </Link>
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                aria-label="Sign out"
+                title="Sign out"
+                className="rounded-control p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -183,21 +190,21 @@ export function AppLayout() {
 
           <div className="flex items-center gap-2">
             <Link
-              to="/auth"
+              to="/settings"
               className="hidden items-center gap-1.5 rounded-control border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 sm:inline-flex"
             >
-              {mode === 'cloud' && isAuthenticated ? (
-                <>
-                  <Cloud className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>{user?.name?.split(' ')[0] ?? 'Cloud'}</span>
-                </>
-              ) : (
-                <>
-                  <Laptop className="h-3.5 w-3.5" />
-                  <span>Sign In</span>
-                </>
-              )}
+              <span>{user?.name?.split(' ')[0] ?? 'Account'}</span>
             </Link>
+            {isAuthenticated && (
+              <button
+                type="button"
+                onClick={() => void handleLogout()}
+                className="hidden items-center gap-1 rounded-control border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 sm:inline-flex"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign Out</span>
+              </button>
+            )}
             <Link to="/search" className="rounded-control p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 sm:hidden" aria-label="Search">
               <Search className="h-5 w-5" />
             </Link>
