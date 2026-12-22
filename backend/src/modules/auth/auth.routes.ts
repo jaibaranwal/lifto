@@ -32,6 +32,7 @@ import {
   BadRequestError,
   ConflictError,
   NotFoundError,
+  ServiceUnavailableError,
   UnauthorizedError,
 } from '../../utils/errors.js';
 
@@ -127,6 +128,15 @@ export function createAuthRouter(
     validateBody(registerInputSchema),
     asyncHandler(async (req, res) => {
       const { name, email, password } = req.body as z.infer<typeof registerInputSchema>;
+      if (
+        (env.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') &&
+        !mailProvider.isConfigured()
+      ) {
+        throw new ServiceUnavailableError(
+          'Email verification delivery is temporarily unavailable on this server. Please continue with Sign in with Google.',
+          'EMAIL_SIGNUP_UNAVAILABLE'
+        );
+      }
       const normalizedEmail = email.toLowerCase();
 
       const existing = await UserModel.findOne({ email: normalizedEmail });

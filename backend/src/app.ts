@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import express from 'express';
@@ -46,7 +48,47 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.use(
     helmet({
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-eval'",
+            "'wasm-unsafe-eval'",
+            'https://accounts.google.com',
+            'https://cdn.jsdelivr.net',
+          ],
+          workerSrc: ["'self'", 'blob:'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com'],
+          frameSrc: [
+            "'self'",
+            'blob:',
+            'https://accounts.google.com',
+            'https://*.s3.filebase.io',
+            'https://s3.filebase.io',
+          ],
+          imgSrc: [
+            "'self'",
+            'data:',
+            'blob:',
+            'https://*.googleusercontent.com',
+            'https://*.s3.filebase.io',
+            'https://s3.filebase.io',
+          ],
+          connectSrc: [
+            "'self'",
+            'blob:',
+            'data:',
+            'https://accounts.google.com',
+            'https://*.s3.filebase.io',
+            'https://s3.filebase.io',
+            'https://cdn.jsdelivr.net',
+            'https://tessdata.projectnaptha.com',
+          ],
+        },
+      },
     })
   );
 
@@ -87,6 +129,10 @@ export function createApp(deps: AppDependencies = {}) {
         googleSignInEnabled: googleVerifier.isConfigured(),
         aiEnabled: llm.isConfigured(),
         emailVerificationRequired: true,
+        emailConfigured: mail.isConfigured(),
+        emailSignupEnabled:
+          mail.isConfigured() ||
+          (env.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'production'),
       },
     });
   });
@@ -123,6 +169,40 @@ export function createApp(deps: AppDependencies = {}) {
   app.use('/api/v1', createLifecycleRouter());
   app.use('/api/v1', createAssistantRouter(ocr, llm));
   app.use('/api/v1', createOperationsRouter(storage, mail));
+
+  // Unmatched API endpoints always return structured 404 JSON instead of SPA HTML
+  app.use('/api/v1', (_req, res) => {
+    res.status(404).json({
+      error: {
+        code: 'NOT_FOUND',
+        message: 'API route not found',
+      },
+    });
+  });
+
+  // Same-origin SPA hosting in production when frontend/dist exists
+  const frontendDistCandidates = [
+    path.resolve(process.cwd(), 'frontend/dist'),
+    path.resolve(process.cwd(), '../frontend/dist'),
+  ];
+  const frontendDistDir = frontendDistCandidates.find((dir) =>
+    fs.existsSync(path.join(dir, 'index.html'))
+  );
+  if (env.NODE_ENV === 'production' && frontendDistDir) {
+    app.use(
+      express.static(frontendDistDir, {
+        index: false,
+        maxAge: '1h',
+      })
+    );
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api')) {
+        next();
+        return;
+      }
+      res.sendFile(path.join(frontendDistDir, 'index.html'));
+    });
+  }
 
   app.use(errorHandler);
   return app;

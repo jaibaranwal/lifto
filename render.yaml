@@ -1,43 +1,53 @@
 services:
   - type: web
-    name: lifto-api
+    name: lifto-app
     runtime: node
-    plan: starter
-    buildCommand: npm ci && npm --workspace=shared run build && npm --workspace=backend run build
+    plan: free
+    buildCommand: npm ci && VITE_API_URL=/api/v1 npm run build
     startCommand: npm --workspace=backend run start
     healthCheckPath: /api/v1/health
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 4000
+      - key: ALLOW_DEV_SEED
+        value: "false"
       - key: MONGODB_URI
         sync: false
+      - key: MONGODB_DB_NAME
+        value: lifto_dev
+      - key: MONGODB_VERIFY_DB
+        value: lifto_staging_verify
       - key: JWT_ACCESS_SECRET
         sync: false
       - key: JWT_REFRESH_SECRET
+        sync: false
+      - key: INTERNAL_JOB_SECRET
+        sync: false
+      - key: GOOGLE_CLIENT_ID
         sync: false
       - key: CLIENT_URL
         sync: false
       - key: API_URL
         sync: false
-      - key: R2_ACCOUNT_ID
+      - key: STORAGE_PROVIDER
+        value: filebase
+      - key: FILEBASE_ACCESS_KEY
         sync: false
-      - key: R2_ACCESS_KEY_ID
+      - key: FILEBASE_SECRET_KEY
         sync: false
-      - key: R2_SECRET_ACCESS_KEY
+      - key: FILEBASE_BUCKET
         sync: false
-      - key: R2_BUCKET_NAME
-        sync: false
-      - key: R2_ENDPOINT
-        sync: false
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: OPENAI_MODEL
-        value: gpt-4o-mini
-      - key: RESEND_API_KEY
-        sync: false
-      - key: EMAIL_FROM
-        sync: false
-      - key: INTERNAL_JOB_SECRET
-        sync: false
+      - key: FILEBASE_ENDPOINT
+        value: https://s3.filebase.io
+      - key: FILEBASE_REGION
+        value: auto
+      - key: FILEBASE_FORCE_PATH_STYLE
+        value: "false"
+      - key: STORAGE_MAX_BYTES
+        value: "4294967296"
+      - key: STORAGE_MAX_MONTHLY_DOWNLOAD_BYTES
+        value: "4294967296"
+      - key: STORAGE_MAX_MONTHLY_CLASS_A_OPS
+        value: "80000"
+      - key: STORAGE_MAX_MONTHLY_CLASS_B_OPS
+        value: "800000"

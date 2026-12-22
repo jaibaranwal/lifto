@@ -41,6 +41,7 @@ export interface BackendHealthStatus {
   openaiModel?: string;
   azureOcrConfigured?: boolean;
   emailConfigured?: boolean;
+  emailSignupEnabled?: boolean;
   webPushConfigured?: boolean;
 }
 
@@ -140,6 +141,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           capabilities?: {
             googleSignInEnabled?: boolean;
             aiEnabled?: boolean;
+            emailConfigured?: boolean;
+            emailSignupEnabled?: boolean;
           };
         }>('/health', { timeout: 3000 }),
         apiClient
@@ -157,6 +160,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         ),
         googleClientId: googleRes.data.clientId,
         aiEnabled: Boolean(healthRes.data.capabilities?.aiEnabled),
+        emailConfigured: Boolean(healthRes.data.capabilities?.emailConfigured),
+        emailSignupEnabled: healthRes.data.capabilities?.emailSignupEnabled ?? true,
       }));
     } catch {
       setBackendHealth({ reachable: false, databaseConnected: false });

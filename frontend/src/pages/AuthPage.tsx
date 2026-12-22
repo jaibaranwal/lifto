@@ -383,6 +383,12 @@ export function AuthPage({ verificationGateOnly = false }: AuthPageProps) {
 
             {tab === 'register' && (
               <form onSubmit={handleRegister} className="space-y-4">
+                {backendHealth.reachable && backendHealth.emailSignupEnabled === false && (
+                  <div className="rounded-control border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    Email verification delivery is temporarily unavailable. Please use{' '}
+                    <strong>Continue with Google</strong> above to create your LIFTO account.
+                  </div>
+                )}
                 <Field label="Full Name">
                   <input
                     type="text"
@@ -390,6 +396,7 @@ export function AuthPage({ verificationGateOnly = false }: AuthPageProps) {
                     onChange={(e) => setName(e.target.value)}
                     className={inputCls}
                     required
+                    disabled={backendHealth.reachable && backendHealth.emailSignupEnabled === false}
                   />
                 </Field>
                 <Field label="Email Address">
@@ -399,6 +406,7 @@ export function AuthPage({ verificationGateOnly = false }: AuthPageProps) {
                     onChange={(e) => setEmail(e.target.value)}
                     className={inputCls}
                     required
+                    disabled={backendHealth.reachable && backendHealth.emailSignupEnabled === false}
                   />
                 </Field>
                 <Field label="Password" hint="Minimum 10 characters">
@@ -409,12 +417,17 @@ export function AuthPage({ verificationGateOnly = false }: AuthPageProps) {
                     onChange={(e) => setPassword(e.target.value)}
                     className={inputCls}
                     required
+                    disabled={backendHealth.reachable && backendHealth.emailSignupEnabled === false}
                   />
                 </Field>
                 <Button
                   type="submit"
                   className="w-full"
-                  disabled={submitting || !backendHealth.databaseConnected}
+                  disabled={
+                    submitting ||
+                    !backendHealth.databaseConnected ||
+                    backendHealth.emailSignupEnabled === false
+                  }
                 >
                   {submitting ? 'Creating account…' : 'Create LIFTO Account'}
                 </Button>
@@ -423,6 +436,11 @@ export function AuthPage({ verificationGateOnly = false }: AuthPageProps) {
 
             {tab === 'forgot' && (
               <form onSubmit={handleForgot} className="space-y-4">
+                {backendHealth.reachable && backendHealth.emailConfigured === false && (
+                  <div className="rounded-control border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                    Password reset emails are temporarily unavailable while email delivery is unconfigured on this server.
+                  </div>
+                )}
                 <Field label="Account Email">
                   <input
                     type="email"

@@ -448,7 +448,7 @@ describe('LIFTO Production Auth, Google OAuth, Onboarding, Multi-Tenancy & Zero-
     expect(assetCheck).toBeTruthy();
   });
 
-  it('never leaks devVerificationToken in production even if mail provider is unconfigured', async () => {
+  it('blocks stuck unverified signups when production mail is unconfigured and never leaks devVerificationToken', async () => {
     const originalEnv = process.env.NODE_ENV;
     const noMailApp = createApp({
       storage: new LocalDiskStorageProvider(storageDir),
@@ -456,10 +456,34 @@ describe('LIFTO Production Auth, Google OAuth, Onboarding, Multi-Tenancy & Zero-
       llm: new OpenAiLlmProvider({ apiKey: '' }),
       googleVerifier,
     });
+    const withMailApp = createApp({
+      storage: new LocalDiskStorageProvider(storageDir),
+      mail: new SpyMailProvider(true),
+      llm: new OpenAiLlmProvider({ apiKey: '' }),
+      googleVerifier,
+    });
 
     process.env.NODE_ENV = 'production';
     try {
-      const prodReg = await request(noMailApp).post('/api/v1/auth/register').send({
+      const blockedEmail = `prod-nomail-${crypto.randomUUID().slice(0, 6)}@example.com`;
+      const blockedReg = await request(noMailApp).post('/api/v1/auth/register').send({
+        name: 'Prod NoMail',
+        email: blockedEmail,
+        password: 'StrongPassword123!',
+      });
+      expect(blockedReg.status).toBe(503);
+      expect(blockedReg.body.error.code).toBe('EMAIL_SIGNUP_UNAVAILABLE');
+      expect(await UserModel.findOne({ email: blockedEmail })).toBeNull();
+
+      const healthRes = await request(noMailApp).get('/api/v1/health');
+      expect(healthRes.status).toBe(200);
+      expect(healthRes.body.capabilities.emailSignupEnabled).toBe(false);
+
+      const unknownApi = await request(noMailApp).get('/api/v1/unknown-route-404');
+      expect(unknownApi.status).toBe(404);
+      expect(unknownApi.body.error.code).toBe('NOT_FOUND');
+
+      const prodReg = await request(withMailApp).post('/api/v1/auth/register').send({
         name: 'Prod Check',
         email: `prod-${crypto.randomUUID().slice(0, 6)}@example.com`,
         password: 'StrongPassword123!',
