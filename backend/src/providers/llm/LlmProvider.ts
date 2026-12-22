@@ -96,7 +96,76 @@ export class OpenAiLlmProvider implements LlmProvider {
   }
 }
 
+export class OllamaLlmProvider implements LlmProvider {
+  readonly providerId = 'ollama';
+  readonly model: string;
+  private baseUrl: string;
+  private timeoutMs: number;
+
+  constructor(options?: { baseUrl?: string; model?: string; timeoutMs?: number }) {
+    this.baseUrl = (options?.baseUrl ?? env.OLLAMA_BASE_URL).replace(/\/+$/, '');
+    this.model = options?.model ?? env.OLLAMA_MODEL;
+    this.timeoutMs = options?.timeoutMs ?? env.OPENAI_TIMEOUT_MS;
+  }
+
+  isConfigured(): boolean {
+    return Boolean(this.baseUrl);
+  }
+
+  async completeGroundedJson(input: LlmCompletionInput): Promise<LlmCompletionOutput> {
+    if (!this.isConfigured()) {
+      throw new ServiceUnavailableError(
+        'Local Ollama base URL is not configured on this server.',
+        'AI_NOT_CONFIGURED'
+      );
+    }
+
+    const res = await fetch(`${this.baseUrl}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(this.timeoutMs),
+      body: JSON.stringify({
+        model: this.model,
+        stream: false,
+        format: 'json',
+        options: { temperature: input.temperature ?? 0.2 },
+        messages: [
+          { role: 'system', content: input.systemPrompt },
+          { role: 'user', content: input.userPrompt },
+        ],
+      }),
+    });
+
+    if (!res.ok) {
+      throw new ServiceUnavailableError(`Local Ollama returned HTTP ${res.status}`, 'AI_PROVIDER_ERROR');
+    }
+    const payload = (await res.json()) as {
+      message?: { content?: string };
+      prompt_eval_count?: number;
+      eval_count?: number;
+    };
+    const rawContent = payload.message?.content;
+    if (!rawContent) {
+      throw new ServiceUnavailableError('Empty response received from local Ollama', 'AI_EMPTY_RESPONSE');
+    }
+
+    const parsedJson = structuredReplySchema.parse(JSON.parse(rawContent));
+    return {
+      answer: parsedJson.answer,
+      citationClientIds: parsedJson.citationClientIds,
+      provider: this.providerId,
+      model: this.model,
+      inputTokens: payload.prompt_eval_count ?? 0,
+      outputTokens: payload.eval_count ?? 0,
+      estimatedCostUsdMicros: 0,
+    };
+  }
+}
+
 export function createLlmProvider(): LlmProvider {
-  getIntegrationCapabilities(env);
+  const caps = getIntegrationCapabilities(env);
+  if (caps.ollamaConfigured) {
+    return new OllamaLlmProvider();
+  }
   return new OpenAiLlmProvider();
 }

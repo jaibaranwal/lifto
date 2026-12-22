@@ -67,14 +67,18 @@ describe('LIFTO Stage B Backend Integration (Real MongoDB + Express + Multer + J
     if (storageDir) await fs.rm(storageDir, { recursive: true, force: true });
   });
 
-  it('reports live database health accurately without faking unconfigured cloud keys', async () => {
+  it('reports minimal public health without internal infrastructure details, and exposes capabilities when authenticated', async () => {
     const res = await request(app).get('/api/v1/health');
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
     expect(res.body.database.connected).toBe(true);
-    expect(res.body.integrations.storageBackend).toBe('local-disk');
-    expect(res.body.integrations.r2Configured).toBe(false);
-    expect(res.body.integrations.openaiConfigured).toBe(false);
+    expect(res.body.integrations).toBeUndefined();
+    expect(res.body.capabilities.googleSignInEnabled).toBe(false);
+    expect(res.body.capabilities.aiEnabled).toBe(false);
+    expect(res.body.capabilities.emailVerificationRequired).toBe(true);
+
+    const unauthCap = await request(app).get('/api/v1/system/capabilities');
+    expect(unauthCap.status).toBe(401);
   });
 
   it('enforces registration, email verification, login, refresh rotation, family replay revocation, and password reset', async () => {
@@ -164,6 +168,33 @@ describe('LIFTO Stage B Backend Integration (Real MongoDB + Express + Multer + J
 
     const ownerJwt = ownerReg.body.accessToken as string;
     const memberJwt = memberReg.body.accessToken as string;
+
+    // Unverified accounts MUST be blocked from accessing workspace data until email verification succeeds
+    const unverifiedWs = await ownerAgent
+      .get('/api/v1/workspaces')
+      .set('Authorization', `Bearer ${ownerJwt}`);
+    expect(unverifiedWs.status).toBe(403);
+    expect(unverifiedWs.body.error.code).toBe('EMAIL_VERIFICATION_REQUIRED');
+
+    const verifyOwnerToken = mailSpy.sent
+      .find((m) => m.to === 'household-owner@lifto-test.example' && m.subject.includes('Verify'))
+      ?.text.match(/verifyToken=([a-f0-9]+)/)?.[1];
+    expect(verifyOwnerToken).toBeTruthy();
+    await ownerAgent.post('/api/v1/auth/verify-email').send({ token: verifyOwnerToken! });
+
+    const verifyMemberToken = mailSpy.sent
+      .find((m) => m.to === 'household-editor@lifto-test.example' && m.subject.includes('Verify'))
+      ?.text.match(/verifyToken=([a-f0-9]+)/)?.[1];
+    expect(verifyMemberToken).toBeTruthy();
+    await memberAgent.post('/api/v1/auth/verify-email').send({ token: verifyMemberToken! });
+
+    const capRes = await ownerAgent
+      .get('/api/v1/system/capabilities')
+      .set('Authorization', `Bearer ${ownerJwt}`);
+    expect(capRes.status).toBe(200);
+    expect(capRes.body.storageBackend).toBe('local-disk');
+    expect(capRes.body.r2Configured).toBe(false);
+    expect(capRes.body.aiConfigured).toBe(false);
 
     const wsList = await ownerAgent
       .get('/api/v1/workspaces')

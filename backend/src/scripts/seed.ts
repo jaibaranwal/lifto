@@ -17,26 +17,46 @@ import {
 import { recomputeAndPersistAssetHealth } from '../utils/privacy.js';
 
 async function seed() {
-  if (!env.MONGODB_URI) {
-    throw new Error('MONGODB_URI must be set to seed development data');
+  if (env.NODE_ENV === 'production' || process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to run dev seed script in production environment.');
   }
-  await connectDatabase(env.MONGODB_URI);
+  if (!process.argv.includes('--confirm-dev-seed') || !env.ALLOW_DEV_SEED) {
+    throw new Error(
+      'Dev seeding requires both ALLOW_DEV_SEED=true and the explicit --confirm-dev-seed CLI flag.'
+    );
+  }
+  if (!env.MONGODB_URI) {
+    throw new Error('MONGODB_URI must be set to seed development data.');
+  }
 
-  const email = 'sample-owner@lifto.local';
+  const targetDb = env.MONGODB_DB_NAME;
+  if (targetDb !== 'lifto_dev' && !targetDb.endsWith('_dev') && !targetDb.endsWith('_verify')) {
+    throw new Error(
+      `Refusing to seed non-development database "${targetDb}". Target database must be lifto_dev or end with _dev.`
+    );
+  }
+
+  await connectDatabase(env.MONGODB_URI, { dbName: targetDb });
+
+  const oneTimePassword =
+    process.env.SEED_DEV_PASSWORD || crypto.randomBytes(16).toString('base64url');
+  const email = 'dev-fixture@lifto.local';
   let user = await UserModel.findOne({ email });
   if (!user) {
     user = await UserModel.create({
-      name: 'Aarav Patel (Sample User)',
+      name: 'Development Household',
       email,
-      passwordHash: await bcrypt.hash('LiftoSamplePassword123!', 10),
+      passwordHash: await bcrypt.hash(oneTimePassword, 12),
+      authProviders: ['password'],
       emailVerified: true,
+      onboardingCompleted: true,
     });
   }
 
   const wsId = crypto.randomUUID();
   const ws = await WorkspaceModel.create({
     clientId: wsId,
-    name: 'Sample Household (Seed Fixture)',
+    name: 'Dev Household Fixture',
     type: 'household',
     ownerUserId: user._id,
     currency: 'INR',
@@ -58,9 +78,8 @@ async function seed() {
   const prop = await PropertyModel.create({
     clientId: crypto.randomUUID(),
     workspaceId: wsId,
-    name: 'Bengaluru Apartment (Sample)',
+    name: 'Primary Residence (Dev Fixture)',
     type: 'primary-home',
-    address: '100 Feet Road, Indiranagar',
   });
   const room = await LocationModel.create({
     clientId: crypto.randomUUID(),
@@ -79,9 +98,7 @@ async function seed() {
     visibility: 'workspace',
     propertyId: prop.clientId,
     locationId: room.clientId,
-    name: 'Inverter Refrigerator (Sample)',
-    brand: 'LG',
-    model: 'GL-T322',
+    name: 'Inverter Refrigerator',
     category: 'appliance',
     lifecycleState: 'owned',
     acquisitionDate: addMonths(today, -8),
@@ -96,7 +113,7 @@ async function seed() {
     workspaceId: wsId,
     assetId: asset.clientId,
     kind: 'manufacturer-warranty',
-    provider: 'LG India',
+    provider: 'Manufacturer',
     startDate: addMonths(today, -8),
     endDate: addMonths(today, 16),
     durationMonths: 24,
@@ -109,7 +126,7 @@ async function seed() {
     workspaceId: wsId,
     assetId: asset.clientId,
     propertyId: prop.clientId,
-    title: 'Coil cleaning & seal check',
+    title: 'Filter & seal inspection',
     kind: 'recurring',
     intervalMonths: 6,
     nextDueDate: addMonths(today, 1),
@@ -118,7 +135,7 @@ async function seed() {
   });
 
   await recomputeAndPersistAssetHealth(wsId, asset.clientId);
-  console.log(`Seeded sample development workspace "${ws.name}" (${ws.clientId})`);
+  console.log(`Seeded dev fixture workspace "${ws.name}" (${ws.clientId}) in "${targetDb}".`);
   await disconnectDatabase();
 }
 

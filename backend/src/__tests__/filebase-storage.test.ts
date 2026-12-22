@@ -24,11 +24,13 @@ import {
 import { sha256Hex } from '../utils/crypto.js';
 
 class SpyMailProvider implements MailProvider {
+  public sent: MailMessageInput[] = [];
   isConfigured() {
     return true;
   }
-  async send(_msg: MailMessageInput): Promise<MailDispatchResult> {
-    return { delivered: true, provider: 'smtp', messageId: 'spy-1' };
+  async send(msg: MailMessageInput): Promise<MailDispatchResult> {
+    this.sent.push(msg);
+    return { delivered: true, provider: 'smtp', messageId: `spy-${this.sent.length}` };
   }
 }
 
@@ -256,26 +258,41 @@ describe('Strict ₹0 Filebase Storage & Hard-Stop Safety', () => {
       },
     });
     const objects = attachDisposableS3Store(provider);
+    const mailSpy = new SpyMailProvider();
     const app = createApp({
       storage: provider,
-      mail: new SpyMailProvider(),
+      mail: mailSpy,
       llm: new OpenAiLlmProvider({ apiKey: '' }),
     });
 
     const healthRes = await request(app).get('/api/v1/health');
     expect(healthRes.status).toBe(200);
-    expect(healthRes.body.integrations.storageBackend).toBe('filebase');
-    expect(healthRes.body.integrations.r2Configured).toBe(false);
-    expect(healthRes.body.integrations.r2Status).toBe('Skipped — Payment Authorization Required');
+    expect(healthRes.body.status).toBe('ok');
+    expect(healthRes.body.integrations).toBeUndefined();
 
     const agent = request.agent(app);
+    const testerEmail = `fb-${crypto.randomUUID().slice(0, 6)}@example.com`;
     const reg = await agent.post('/api/v1/auth/register').send({
       name: 'Filebase Tester',
-      email: `fb-${crypto.randomUUID().slice(0, 6)}@example.com`,
+      email: testerEmail,
       password: 'StrongPassword123!',
     });
     expect(reg.status).toBe(201);
     const token = reg.body.accessToken as string;
+
+    const verifyToken = mailSpy.sent
+      .find((m) => m.to === testerEmail && m.subject.includes('Verify'))
+      ?.text.match(/verifyToken=([a-f0-9]+)/)?.[1];
+    expect(verifyToken).toBeTruthy();
+    await agent.post('/api/v1/auth/verify-email').send({ token: verifyToken! });
+
+    const capRes = await agent
+      .get('/api/v1/system/capabilities')
+      .set('Authorization', `Bearer ${token}`);
+    expect(capRes.status).toBe(200);
+    expect(capRes.body.storageBackend).toBe('filebase');
+    expect(capRes.body.r2Configured).toBe(false);
+    expect(capRes.body.r2Status).toBe('Skipped — Payment Authorization Required');
 
     const wsRes = await agent
       .get('/api/v1/workspaces')

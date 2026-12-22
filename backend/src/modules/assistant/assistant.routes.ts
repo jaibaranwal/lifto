@@ -390,10 +390,66 @@ export function createAssistantRouter(
           monthKey,
           usedCredits,
           capCredits,
+          aiConfigured: llmProvider.isConfigured(),
+          aiProvider: llmProvider.isConfigured() ? llmProvider.providerId : null,
           openaiConfigured: Boolean(env.OPENAI_API_KEY),
-          configuredModel: llmProvider.model,
+          ollamaConfigured: Boolean(env.OLLAMA_BASE_URL),
+          configuredModel: llmProvider.isConfigured() ? llmProvider.model : null,
           assistantEnabled: Boolean(ws.settings.ai?.assistantEnabled),
           recentCalls: rows.slice(0, 20),
+        },
+      });
+    })
+  );
+
+  // Zero-cost deterministic workspace summary (works cleanly even when no cloud/local LLM is configured)
+  router.get(
+    '/workspaces/:wid/assistant/summary',
+    requireAuth,
+    requireWorkspaceRole('viewer'),
+    asyncHandler(async (req, res) => {
+      const ws = req.workspace!;
+      const workspaceId = ws.clientId;
+      const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
+      const today = getTodayInTimezone(ws.timezone);
+
+      const [assets, plans, logs] = await Promise.all([
+        AssetModel.find({
+          workspaceId,
+          deletedAt: null,
+          $or: [
+            { visibility: { $ne: 'private' } },
+            { visibility: 'private', createdByUserId: req.user!.objectId },
+          ],
+        }).lean(),
+        MaintenancePlanModel.find({ workspaceId, deletedAt: null, active: true }).lean(),
+        ServiceLogModel.find({ workspaceId, deletedAt: null }).lean(),
+      ]);
+
+      const visiblePlans = plans.filter((p) => !p.assetId || !hiddenPrivateIds.has(p.assetId));
+      const visibleLogs = logs.filter((s) => !s.assetId || !hiddenPrivateIds.has(s.assetId));
+      const ownedAssets = assets.filter((a) => !TERMINAL_LIFECYCLE_STATES.has(a.lifecycleState));
+      const expiringAssets = ownedAssets.filter((a) => a.healthSnapshot?.warranty === 'expiring-soon');
+      const overduePlans = visiblePlans.filter((p) => p.nextDueDate < today);
+      const missingProofAssets = ownedAssets.filter(
+        (a) => !a.noDocumentExpected && !a.primaryDocumentId
+      );
+      const serviceSpendMinor = visibleLogs
+        .filter((l) => l.currency === ws.currency && l.costMinor)
+        .reduce((sum, l) => sum + (l.costMinor ?? 0), 0);
+
+      res.json({
+        data: {
+          today,
+          ownedAssetsCount: ownedAssets.length,
+          expiringWarranties: expiringAssets.map((a) => ({ clientId: a.clientId, name: a.name })),
+          overduePlans: overduePlans.map((p) => ({
+            clientId: p.clientId,
+            title: p.title,
+            dueDate: p.nextDueDate,
+          })),
+          missingProofAssets: missingProofAssets.map((a) => ({ clientId: a.clientId, name: a.name })),
+          serviceSpendFormatted: formatMoney(serviceSpendMinor, ws.currency, ws.locale),
         },
       });
     })

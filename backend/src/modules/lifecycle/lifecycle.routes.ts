@@ -20,12 +20,13 @@ import {
   AssetModel,
   AuditLogModel,
   CoverageModel,
+  DocumentModel,
   MaintenancePlanModel,
   ReminderLogModel,
   ServiceLogModel,
   TimelineEventModel,
 } from '../../models/index.js';
-import { asyncHandler, NotFoundError } from '../../utils/errors.js';
+import { asyncHandler, BadRequestError, NotFoundError } from '../../utils/errors.js';
 import {
   assertAssetAccessible,
   getHiddenPrivateAssetIdSet,
@@ -90,6 +91,22 @@ export function createLifecycleRouter(): Router {
         termsSummary?: string;
       };
       await assertAssetAccessible(workspaceId, body.assetId, req.user!.objectId);
+
+      if (body.documentId) {
+        const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
+        const doc = await DocumentModel.findOne({
+          workspaceId,
+          clientId: body.documentId,
+          deletedAt: null,
+          uploadState: 'active',
+        }).lean();
+        if (!doc || doc.assetIds.some((id) => hiddenPrivateIds.has(id))) {
+          throw new BadRequestError(
+            'Referenced document does not belong to this workspace or is inaccessible',
+            'INVALID_DOCUMENT_REF'
+          );
+        }
+      }
 
       const clientId = body.clientId ?? crypto.randomUUID();
       const cov = await CoverageModel.create({
@@ -294,6 +311,24 @@ export function createLifecycleRouter(): Router {
 
       if (body.assetId) {
         await assertAssetAccessible(workspaceId, body.assetId, req.user!.objectId);
+      }
+      if (body.documentIds.length > 0) {
+        const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
+        const docs = await DocumentModel.find({
+          workspaceId,
+          clientId: { $in: body.documentIds },
+          deletedAt: null,
+          uploadState: 'active',
+        }).lean();
+        const accessibleDocs = docs.filter(
+          (d) => !d.assetIds.some((id) => hiddenPrivateIds.has(id))
+        );
+        if (accessibleDocs.length !== new Set(body.documentIds).size) {
+          throw new BadRequestError(
+            'Referenced document does not belong to this workspace or is inaccessible',
+            'INVALID_DOCUMENT_REF'
+          );
+        }
       }
 
       const log = await ServiceLogModel.create({

@@ -26,7 +26,7 @@ import {
 } from '../../models/index.js';
 import { createStorageProvider, type StorageProvider } from '../../providers/storage/StorageProvider.js';
 import { escapeRegex } from '../../utils/crypto.js';
-import { asyncHandler, ConflictError, NotFoundError } from '../../utils/errors.js';
+import { asyncHandler, BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import {
   assertAssetAccessible,
   getHiddenPrivateAssetIdSet,
@@ -205,6 +205,25 @@ export function createAssetsRouter(
         return;
       }
 
+      const docRefs = [body.primaryDocumentId, body.photoDocumentId].filter((id): id is string =>
+        Boolean(id)
+      );
+      if (docRefs.length > 0) {
+        const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
+        const foundDocs = await DocumentModel.find({
+          workspaceId,
+          clientId: { $in: docRefs },
+          deletedAt: null,
+          uploadState: 'active',
+        }).lean();
+        const accessibleDocs = foundDocs.filter(
+          (d) => !d.assetIds.some((id) => hiddenPrivateIds.has(id))
+        );
+        if (accessibleDocs.length !== new Set(docRefs).size) {
+          throw new BadRequestError('Referenced document does not belong to this workspace or is inaccessible', 'INVALID_DOCUMENT_REF');
+        }
+      }
+
       const asset = await AssetModel.create({
         ...body,
         clientId,
@@ -225,9 +244,6 @@ export function createAssetsRouter(
             : [],
       });
 
-      const docRefs = [asset.primaryDocumentId, asset.photoDocumentId].filter((id): id is string =>
-        Boolean(id)
-      );
       if (docRefs.length > 0) {
         await DocumentModel.updateMany(
           { workspaceId, clientId: { $in: docRefs }, deletedAt: null },
@@ -360,6 +376,30 @@ export function createAssetsRouter(
         asset.verifiedAt = patch.verified ? new Date() : null;
       }
 
+      const patchDocRefs = [patch.primaryDocumentId, patch.photoDocumentId].filter(
+        (id): id is string => typeof id === 'string' && id.length > 0
+      );
+      if (patchDocRefs.length > 0) {
+        const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
+        const foundDocs = await DocumentModel.find({
+          workspaceId,
+          clientId: { $in: patchDocRefs },
+          deletedAt: null,
+          uploadState: 'active',
+        }).lean();
+        const accessibleDocs = foundDocs.filter(
+          (d) => !d.assetIds.some((id) => hiddenPrivateIds.has(id))
+        );
+        if (accessibleDocs.length !== new Set(patchDocRefs).size) {
+          throw new BadRequestError(
+            'Referenced document does not belong to this workspace or is inaccessible',
+            'INVALID_DOCUMENT_REF'
+          );
+        }
+      }
+      if (patch.primaryDocumentId !== undefined) asset.primaryDocumentId = patch.primaryDocumentId;
+      if (patch.photoDocumentId !== undefined) asset.photoDocumentId = patch.photoDocumentId;
+
       if (
         (patch.propertyId !== undefined && patch.propertyId !== asset.propertyId) ||
         (patch.locationId !== undefined && patch.locationId !== asset.locationId)
@@ -398,31 +438,6 @@ export function createAssetsRouter(
           health,
         },
       });
-    })
-  );
-
-  router.patch(
-    '/workspaces/:wid/purchases/:id',
-    requireAuth,
-    requireWorkspaceRole('editor'),
-    validateBody(createPurchaseSchema.partial()),
-    asyncHandler(async (req, res) => {
-      const workspaceId = req.workspace!.clientId;
-      const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
-      const purchase = await PurchaseModel.findOne({
-        workspaceId,
-        clientId: req.params.id,
-        deletedAt: null,
-      });
-      if (!purchase) throw new NotFoundError('Purchase not found');
-      if (
-        purchase.lineItems.some((li) => li.linkedAssetIds.some((id) => hiddenPrivateIds.has(id)))
-      ) {
-        throw new NotFoundError('Purchase not found');
-      }
-      Object.assign(purchase, req.body, { version: purchase.version + 1 });
-      await purchase.save();
-      res.json({ data: purchase });
     })
   );
 
@@ -548,10 +563,15 @@ export function createAssetsRouter(
     })
   );
 
+  const patchPlannedSchema = plannedPurchaseRecordSchema
+    .omit({ clientId: true, workspaceId: true, createdAt: true, updatedAt: true, deletedAt: true })
+    .partial();
+
   router.patch(
     '/workspaces/:wid/planned/:id',
     requireAuth,
     requireWorkspaceRole('editor'),
+    validateBody(patchPlannedSchema),
     asyncHandler(async (req, res) => {
       const workspaceId = req.workspace!.clientId;
       const row = await PlannedPurchaseModel.findOne({
@@ -563,7 +583,19 @@ export function createAssetsRouter(
       if (row.visibility === 'private' && !row.createdByUserId.equals(req.user!.objectId)) {
         throw new NotFoundError('Planned purchase not found');
       }
-      Object.assign(row, req.body, { version: row.version + 1 });
+      const patch = req.body as z.infer<typeof patchPlannedSchema>;
+      if (patch.name !== undefined) row.name = patch.name;
+      if (patch.category !== undefined) row.category = patch.category;
+      if (patch.expectedPriceMinor !== undefined) row.expectedPriceMinor = patch.expectedPriceMinor;
+      if (patch.budgetMinor !== undefined) row.budgetMinor = patch.budgetMinor;
+      if (patch.currency !== undefined) row.currency = patch.currency;
+      if (patch.priority !== undefined) row.priority = patch.priority;
+      if (patch.targetPropertyId !== undefined) row.targetPropertyId = patch.targetPropertyId;
+      if (patch.targetLocationId !== undefined) row.targetLocationId = patch.targetLocationId;
+      if (patch.notes !== undefined) row.notes = patch.notes;
+      if (patch.status !== undefined) row.status = patch.status;
+      if (patch.visibility !== undefined) row.visibility = patch.visibility;
+      row.version += 1;
       await row.save();
       res.json({ data: row });
     })
@@ -623,11 +655,13 @@ export function createAssetsRouter(
     })
   );
 
+  const patchPurchaseSchema = createPurchaseSchema.omit({ clientId: true }).partial();
+
   router.patch(
     '/workspaces/:wid/purchases/:id',
     requireAuth,
     requireWorkspaceRole('editor'),
-    validateBody(createPurchaseSchema.partial()),
+    validateBody(patchPurchaseSchema),
     asyncHandler(async (req, res) => {
       const workspaceId = req.workspace!.clientId;
       const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
@@ -642,7 +676,20 @@ export function createAssetsRouter(
       ) {
         throw new NotFoundError('Purchase not found');
       }
-      Object.assign(purchase, req.body, { version: purchase.version + 1 });
+      const patch = req.body as z.infer<typeof patchPurchaseSchema>;
+      if (patch.sellerName !== undefined) purchase.sellerName = patch.sellerName;
+      if (patch.sellerTaxId !== undefined) purchase.sellerTaxId = patch.sellerTaxId;
+      if (patch.invoiceNumber !== undefined) purchase.invoiceNumber = patch.invoiceNumber;
+      if (patch.purchaseDate !== undefined) purchase.purchaseDate = patch.purchaseDate;
+      if (patch.subtotalMinor !== undefined) purchase.subtotalMinor = patch.subtotalMinor;
+      if (patch.taxAmountMinor !== undefined) purchase.taxAmountMinor = patch.taxAmountMinor;
+      if (patch.totalAmountMinor !== undefined) purchase.totalAmountMinor = patch.totalAmountMinor;
+      if (patch.currency !== undefined) purchase.currency = patch.currency;
+      if (patch.paymentMethodHint !== undefined) purchase.paymentMethodHint = patch.paymentMethodHint;
+      if (patch.documentIds !== undefined) purchase.documentIds = patch.documentIds;
+      if (patch.lineItems !== undefined) purchase.lineItems = patch.lineItems;
+      if (patch.notes !== undefined) purchase.notes = patch.notes;
+      purchase.version += 1;
       await purchase.save();
       res.json({ data: purchase });
     })
@@ -748,31 +795,6 @@ export function createAssetsRouter(
       }
 
       res.status(201).json({ data: purchase });
-    })
-  );
-
-  router.patch(
-    '/workspaces/:wid/purchases/:id',
-    requireAuth,
-    requireWorkspaceRole('editor'),
-    validateBody(createPurchaseSchema.partial()),
-    asyncHandler(async (req, res) => {
-      const workspaceId = req.workspace!.clientId;
-      const hiddenPrivateIds = await getHiddenPrivateAssetIdSet(workspaceId, req.user!.objectId);
-      const purchase = await PurchaseModel.findOne({
-        workspaceId,
-        clientId: req.params.id,
-        deletedAt: null,
-      });
-      if (!purchase) throw new NotFoundError('Purchase not found');
-      if (
-        purchase.lineItems.some((li) => li.linkedAssetIds.some((id) => hiddenPrivateIds.has(id)))
-      ) {
-        throw new NotFoundError('Purchase not found');
-      }
-      Object.assign(purchase, req.body, { version: purchase.version + 1 });
-      await purchase.save();
-      res.json({ data: purchase });
     })
   );
 
